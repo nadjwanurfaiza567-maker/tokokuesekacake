@@ -24,14 +24,15 @@ sekacake_tokokue.sql      Skema MySQL yang disediakan
 ### 1. Siapkan MySQL
 
 1. Pastikan MySQL 8 tersedia (Laragon dapat digunakan).
-2. Buat database `sekacake_tokokue` lalu impor `sekacake_tokokue.sql` dengan phpMyAdmin/HeidiSQL atau CLI MySQL:
+2. Buat/pilih database `tokokuesekacake`. Database ini perlu memiliki tabel aplikasi dasar dari `sekacake_tokokue.sql` dan tabel `users` yang sudah disiapkan terpisah. Impor `sekacake_tokokue.sql` ke database `tokokuesekacake` dengan phpMyAdmin/HeidiSQL atau CLI MySQL:
 
    ```cmd
-   mysql.exe -u root -p -e "CREATE DATABASE IF NOT EXISTS sekacake_tokokue CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
-   mysql.exe -u root -p sekacake_tokokue < sekacake_tokokue.sql
+   mysql.exe -u root -p -e "CREATE DATABASE IF NOT EXISTS tokokuesekacake CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
+   mysql.exe -u root -p tokokuesekacake < sekacake_tokokue.sql
    ```
 
 3. Opsional untuk melihat contoh produk dan zona di UI, jalankan `database/seed-example.sql` setelah schema. Nilainya adalah **placeholder yang tidak diverifikasi**; ganti koordinat, alamat, jam buka, produk, dan polygon dengan data aktual sebelum digunakan. Store dapat diubah langsung melalui SQL karena schema tidak menyediakan endpoint/tabel admin toko.
+4. Pastikan tabel `users` ada dengan kolom `user_id`, `full_name`, `username`, `email`, `password`, `role`, `phone`, `store_id`, dan `customer_id`. Nilai `role` yang didukung: `admin`, `penjual`, dan `pelanggan`.
 
 ### 2. Jalankan backend
 
@@ -52,13 +53,11 @@ DB_HOST=127.0.0.1
 DB_PORT=3306
 DB_USER=root
 DB_PASSWORD=
-DB_NAME=sekacake_tokokue
-ADMIN_USERNAME=admin
-ADMIN_PASSWORD=
+DB_NAME=tokokuesekacake
 JWT_SECRET=
 ```
 
-Isi kedua nilai tersebut secara manual sebelum menjalankan API; server menolak konfigurasi kosong. Jangan gunakan contoh kredensial atau rahasia publik.
+Isi `JWT_SECRET` dengan nilai acak minimal 32 karakter sebelum menjalankan API; server menolak konfigurasi kosong. Jangan commit file `.env`.
 
 Kemudian:
 
@@ -88,7 +87,9 @@ Semua respons sukses menggunakan `{ "data": ... }`; error menggunakan `{ "error"
 | Method | Endpoint | Keterangan |
 |---|---|---|
 | `GET` | `/api/health` | Pemeriksaan API dan database |
-| `POST` | `/api/auth/login` | Login admin dengan `ADMIN_USERNAME` dan `ADMIN_PASSWORD` dari `.env` |
+| `POST` | `/api/auth/login` | Login dengan `{ "identifier": "username-atau-email", "password": "..." }` |
+| `POST` | `/api/auth/register` | Daftar akun pelanggan (role pendaftaran publik selalu `pelanggan`) |
+| `GET` | `/api/auth/me` | Profil akun dari bearer token |
 | `GET` | `/api/stores`, `/api/stores/:id` | Profil toko dan titik GeoJSON |
 | `GET` | `/api/categories` | Kategori katalog |
 | `GET` | `/api/products`, `/api/products/:id` | Produk, stok, harga; daftar menerima `categoryId` dan `q` |
@@ -102,6 +103,10 @@ Semua respons sukses menggunakan `{ "data": ... }`; error menggunakan `{ "error"
 | `GET/POST/PUT/DELETE` | `/api/admin/zones[/:id]` | Kelola zona dan GeoJSON Polygon |
 | `GET` | `/api/admin/orders` | Daftar maksimal 200 pesanan terbaru |
 | `PATCH` | `/api/admin/orders/:id/status` | Ubah status dengan `{ "status": "PROCESSING" }` |
+
+Login menerima username atau email. Token JWT berisi role dan hanya akun `admin` yang dapat mengakses `/api/admin/*`. Pendaftaran publik hanya membuat akun `pelanggan`; akun `admin`/`penjual` harus dibuat/diberikan oleh pengelola database. Login mengalihkan akun ke `/admin`, `/penjual`, atau `/pelanggan`. Akun penjual harus memiliki `store_id` yang sesuai di tabel `users`.
+
+Password pendaftaran baru disimpan dalam bentuk hash scrypt. Untuk kompatibilitas data demo, login menerima password lama yang masih berupa teks biasa (termasuk `123456`) dan otomatis menggantinya dengan hash setelah login berhasil. Password demo bersama tersebut lemah; ganti password setiap akun demo sebelum aplikasi digunakan sungguhan. Tidak ada password database atau akun admin yang ditanam di frontend.
 
 Semua `/api/admin/*` memerlukan header `Authorization: Bearer <token>`. Transisi status: `PENDING` ke `PROCESSING` atau `CANCELLED`; `PROCESSING` ke `COMPLETED` atau `CANCELLED`. Pembatalan mengembalikan stok dalam transaksi.
 

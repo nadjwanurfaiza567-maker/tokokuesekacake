@@ -1,16 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LogOut, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { api, formatRupiah } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import PageIntro from '../components/PageIntro';
 
-const TOKEN_KEY = 'seka-cake-admin-token';
 const emptyProduct = { name: '', description: '', categoryId: '', price: '', stock: '0' };
 const emptyZone = { name: '', storeId: '', deliveryFee: '', area: '' };
 
 export default function AdminPage() {
-  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || '');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const { token, logout } = useAuth();
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
   const [zones, setZones] = useState([]);
@@ -48,8 +46,7 @@ export default function AdminPage() {
   }, [token, loadData]);
 
   function signOut() {
-    localStorage.removeItem(TOKEN_KEY);
-    setToken('');
+    logout();
     setCategories([]);
     setProducts([]);
     setZones([]);
@@ -66,25 +63,9 @@ export default function AdminPage() {
       setMessage(successMessage);
       return true;
     } catch (requestError) {
+      if (requestError.status === 401) signOut();
       setError(requestError.message);
       return false;
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function login(event) {
-    event.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      const result = await api('/auth/login', { method: 'POST', body: { username, password } });
-      localStorage.setItem(TOKEN_KEY, result.token);
-      setToken(result.token);
-      setPassword('');
-      setMessage('Berhasil masuk sebagai admin.');
-    } catch (requestError) {
-      setError(requestError.message);
     } finally {
       setBusy(false);
     }
@@ -149,20 +130,6 @@ export default function AdminPage() {
       area: JSON.stringify(zone.area, null, 2)
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }
-
-  if (!token) {
-    return (
-      <section className="mx-auto max-w-7xl px-5 py-14 sm:px-8 lg:py-20">
-        <PageIntro eyebrow="Ruang pengelola" title="Selamat datang kembali." description="Masuk untuk memperbarui katalog, persediaan, zona pengantaran, dan pesanan Seka Cake." />
-        {error && <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-sm text-red-800">{error}</p>}
-        <form onSubmit={login} className="max-w-lg rounded-[1.7rem] border border-cocoa/10 bg-white p-6 shadow-soft sm:p-9">
-          <label className="field-label">Nama pengguna<input required autoComplete="username" value={username} onChange={(event) => setUsername(event.target.value)} className="field-input" /></label>
-          <label className="field-label mt-5">Kata sandi<input required type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} className="field-input" /></label>
-          <button disabled={busy} className="mt-7 w-full rounded-full bg-cocoa px-5 py-3.5 font-semibold text-white hover:bg-rose disabled:opacity-50">{busy ? 'Memeriksa...' : 'Masuk ke admin'}</button>
-        </form>
-      </section>
-    );
   }
 
   return (

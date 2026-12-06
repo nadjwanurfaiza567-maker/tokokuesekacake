@@ -2,12 +2,16 @@ import { useState } from 'react';
 import { CakeSlice, ChevronDown, Menu, ShoppingBag, X } from 'lucide-react';
 import { Link, NavLink, Route, Routes } from 'react-router-dom';
 import { useCart } from './context/CartContext';
+import { dashboardPath, useAuth } from './context/AuthContext';
+import RoleRoute from './components/RoleRoute';
 import AdminPage from './pages/AdminPage';
+import AuthPage from './pages/AuthPage';
 import CartPage from './pages/CartPage';
 import CatalogPage from './pages/CatalogPage';
 import CheckoutPage from './pages/CheckoutPage';
 import HomePage from './pages/HomePage';
 import OrderPage from './pages/OrderPage';
+import RoleDashboardPage from './pages/RoleDashboardPage';
 
 const links = [
   { to: '/', label: 'Beranda', end: true },
@@ -16,7 +20,11 @@ const links = [
 
 function Header() {
   const { count } = useCart();
+  const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
+  const accountLink = user
+    ? { to: dashboardPath(user.role), label: user.role === 'admin' ? 'Admin' : user.role === 'penjual' ? 'Ruang penjual' : 'Akun saya' }
+    : { to: '/login', label: 'Masuk' };
   return (
     <header className="sticky top-0 z-[1000] border-b border-cocoa/10 bg-cream/95 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-5 px-5 py-3.5 sm:px-8">
@@ -26,7 +34,9 @@ function Header() {
         </Link>
         <nav className="hidden items-center gap-7 md:flex">
           {links.map((link) => <NavLink key={link.to} to={link.to} end={link.end} className={({ isActive }) => `text-sm font-semibold transition ${isActive ? 'text-rose' : 'text-cocoa/65 hover:text-rose'}`}>{link.label}</NavLink>)}
-          <NavLink to="/admin" className={({ isActive }) => `text-sm font-semibold transition ${isActive ? 'text-rose' : 'text-cocoa/65 hover:text-rose'}`}>Admin</NavLink>
+          <NavLink to={accountLink.to} className={({ isActive }) => `text-sm font-semibold transition ${isActive ? 'text-rose' : 'text-cocoa/65 hover:text-rose'}`}>{accountLink.label}</NavLink>
+          {!user && <Link to="/register" className="text-sm font-semibold text-cocoa/65 transition hover:text-rose">Daftar</Link>}
+          {user && <button onClick={logout} className="text-sm font-semibold text-cocoa/65 transition hover:text-rose">Keluar</button>}
           <Link to="/keranjang" className="relative inline-flex items-center gap-2 rounded-full bg-cocoa px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose"><ShoppingBag size={16} /> Keranjang{count > 0 && <span className="ml-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-rose">{count}</span>}</Link>
         </nav>
         <div className="flex items-center gap-2 md:hidden">
@@ -34,7 +44,7 @@ function Header() {
           <button aria-label={open ? 'Tutup menu' : 'Buka menu'} onClick={() => setOpen(!open)} className="rounded-full border border-cocoa/10 p-2.5 text-cocoa">{open ? <X size={18} /> : <Menu size={18} />}</button>
         </div>
       </div>
-      {open && <nav className="border-t border-cocoa/10 bg-cream px-5 py-3 md:hidden">{[...links, { to: '/admin', label: 'Admin' }, { to: '/keranjang', label: 'Keranjang' }].map((link) => <NavLink key={link.to} to={link.to} end={link.end} onClick={() => setOpen(false)} className={({ isActive }) => `flex items-center justify-between border-b border-cocoa/5 py-3 text-sm font-semibold ${isActive ? 'text-rose' : 'text-cocoa/70'}`}>{link.label}<ChevronDown size={14} className="-rotate-90" /></NavLink>)}</nav>}
+      {open && <nav className="border-t border-cocoa/10 bg-cream px-5 py-3 md:hidden">{[...links, accountLink, ...(!user ? [{ to: '/register', label: 'Daftar' }] : []), { to: '/keranjang', label: 'Keranjang' }].map((link) => <NavLink key={link.to} to={link.to} end={link.end} onClick={() => setOpen(false)} className={({ isActive }) => `flex items-center justify-between border-b border-cocoa/5 py-3 text-sm font-semibold ${isActive ? 'text-rose' : 'text-cocoa/70'}`}>{link.label}<ChevronDown size={14} className="-rotate-90" /></NavLink>)}{user && <button onClick={() => { logout(); setOpen(false); }} className="w-full border-b border-cocoa/5 py-3 text-left text-sm font-semibold text-cocoa/70">Keluar</button>}</nav>}
     </header>
   );
 }
@@ -51,8 +61,10 @@ function Footer() {
 }
 
 function App() {
+  const { sessionError } = useAuth();
   return (
     <div className="flex min-h-screen flex-col">
+      {sessionError && <p role="status" className="bg-amber-50 px-5 py-2 text-center text-xs text-amber-900">{sessionError}</p>}
       <Header />
       <main className="flex-1">
         <Routes>
@@ -60,7 +72,11 @@ function App() {
           <Route path="/katalog" element={<CatalogPage />} />
           <Route path="/keranjang" element={<CartPage />} />
           <Route path="/checkout" element={<CheckoutPage />} />
-          <Route path="/admin" element={<AdminPage />} />
+          <Route path="/login" element={<AuthPage mode="login" />} />
+          <Route path="/register" element={<AuthPage mode="register" />} />
+          <Route path="/admin" element={<RoleRoute roles={['admin']}><AdminPage /></RoleRoute>} />
+          <Route path="/penjual" element={<RoleRoute roles={['penjual']}><RoleDashboardPage role="penjual" /></RoleRoute>} />
+          <Route path="/pelanggan" element={<RoleRoute roles={['pelanggan']}><RoleDashboardPage role="pelanggan" /></RoleRoute>} />
           <Route path="/pesanan/:id" element={<OrderPage />} />
           <Route path="*" element={<section className="mx-auto max-w-xl px-5 py-24 text-center"><h1 className="font-display text-4xl font-semibold text-cocoa">Halaman tidak ditemukan</h1><Link to="/" className="mt-5 inline-block text-rose underline">Kembali ke beranda</Link></section>} />
         </Routes>
