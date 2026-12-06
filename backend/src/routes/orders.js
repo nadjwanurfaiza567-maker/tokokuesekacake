@@ -1,14 +1,16 @@
 const express = require('express');
 const pool = require('../config/database');
+const { requireRole } = require('../middleware/auth');
 const { asyncHandler, HttpError } = require('../utils/errors');
-const { pointWkt } = require('../utils/geo');
-const { coordinates, positiveId, positiveNumber, requiredText } = require('../utils/validation');
+const { parseGeoJson, pointWkt } = require('../utils/geo');
+const { coordinates, nonNegativeNumber, positiveId, positiveNumber, requiredText } = require('../utils/validation');
 
 const publicRouter = express.Router();
 const adminRouter = express.Router();
+const sellerRouter = express.Router();
 const allowedStatuses = new Set(['PENDING', 'PROCESSING', 'COMPLETED', 'CANCELLED']);
 
-publicRouter.post('/', asyncHandler(async (req, res) => {
+publicRouter.post('/', requireRole('pelanggan'), asyncHandler(async (req, res) => {
   const { customer, storeId, items } = req.body || {};
   const customerName = requiredText(customer && customer.name, 'Nama pelanggan', 100);
   const phone = optionalText(customer && customer.phone, 20);
@@ -56,15 +58,24 @@ publicRouter.post('/', asyncHandler(async (req, res) => {
 
     const deliveryFee = Number(zones[0].deliveryFee);
     const totalAmount = Math.round((subtotal + deliveryFee) * 100) / 100;
-    const [customerResult] = await connection.execute(
-      `INSERT INTO customers (customer_name, phone, address, location)
-       VALUES (?, ?, ?, ST_GeomFromText(?, 4326, 'axis-order=long-lat'))`,
-      [customerName, phone, address, pointWkt(location)]
+    const [users] = await connection.execute(
+      `SELECT customer_id AS customerId FROM users
+       WHERE user_id = ? AND role = 'pelanggan' FOR UPDATE`,
+      [positiveId(req.user.sub, 'userId')]
+    );
+    if (!users.length || !users[0].customerId) {
+      throw new HttpError(409, 'Akun pelanggan belum terhubung ke data customer.', 'CUSTOMER_PROFILE_MISSING');
+    }
+    const customerId = users[0].customerId;
+    await connection.execute(
+      `UPDATE customers SET customer_name = ?, phone = ?, address = ?,
+       location = ST_GeomFromText(?, 4326, 'axis-order=long-lat') WHERE customer_id = ?`,
+      [customerName, phone, address, pointWkt(location), customerId]
     );
     const [orderResult] = await connection.execute(
       `INSERT INTO orders (customer_id, store_id, order_status, delivery_location, total_amount)
        VALUES (?, ?, 'PENDING', ST_GeomFromText(?, 4326, 'axis-order=long-lat'), ?)`,
-      [customerResult.insertId, validatedStoreId, pointWkt(location), totalAmount]
+      [customerId, validatedStoreId, pointWkt(location), totalAmount]
     );
 
     for (const item of normalizedItems) {
@@ -95,12 +106,33 @@ publicRouter.post('/', asyncHandler(async (req, res) => {
   }
 }));
 
-publicRouter.get('/:id', asyncHandler(async (req, res) => {
+publicRouter.get('/mine', requireRole('pelanggan'), asyncHandler(async (req, res) => {
+  const userId = positiveId(req.user.sub, 'userId');
+  const [rows] = await pool.execute(
+    `SELECT o.order_id AS id, o.order_date AS orderDate, o.order_status AS status,
+            o.total_amount AS totalAmount, o.store_id AS storeId, c.customer_name AS customerName,
+            c.address, c.phone, ST_AsGeoJSON(o.delivery_location, 8) AS deliveryGeoJson
+     FROM orders o
+     JOIN customers c ON c.customer_id = o.customer_id
+     JOIN users u ON u.customer_id = o.customer_id
+     WHERE u.user_id = ? AND u.role = 'pelanggan'
+     ORDER BY o.order_date DESC LIMIT 100`,
+    [userId]
+  );
+  res.json({ data: await attachOrderItems(rows) });
+}));
+
+publicRouter.get('/:id', requireRole('pelanggan'), asyncHandler(async (req, res) => {
   const id = positiveId(req.params.id, 'orderId');
   const [orders] = await pool.execute(
-    `SELECT order_id AS id, order_date AS orderDate, order_status AS status, total_amount AS totalAmount
-     FROM orders WHERE order_id = ?`,
-    [id]
+    `SELECT o.order_id AS id, o.order_date AS orderDate, o.order_status AS status,
+            o.total_amount AS totalAmount, c.customer_name AS customerName, c.address,
+            c.phone, ST_AsGeoJSON(o.delivery_location, 8) AS deliveryGeoJson
+     FROM orders o
+     JOIN customers c ON c.customer_id = o.customer_id
+     JOIN users u ON u.customer_id = o.customer_id
+     WHERE o.order_id = ? AND u.user_id = ? AND u.role = 'pelanggan'`,
+    [id, positiveId(req.user.sub, 'userId')]
   );
   if (!orders.length) throw new HttpError(404, 'Pesanan tidak ditemukan.', 'NOT_FOUND');
   const [items] = await pool.execute(
@@ -108,56 +140,73 @@ publicRouter.get('/:id', asyncHandler(async (req, res) => {
      FROM order_items oi JOIN products p ON p.product_id = oi.product_id WHERE oi.order_id = ?`,
     [id]
   );
-  res.json({ data: { ...orders[0], items } });
+  const order = orders[0];
+  const { deliveryGeoJson, ...data } = order;
+  res.json({ data: { ...data, deliveryLocation: parseGeoJson(deliveryGeoJson), items } });
 }));
 
 adminRouter.get('/', asyncHandler(async (req, res) => {
   const [orders] = await pool.query(
     `SELECT o.order_id AS id, o.order_date AS orderDate, o.order_status AS status,
             o.total_amount AS totalAmount, c.customer_name AS customerName, c.phone, c.address,
-            ST_AsGeoJSON(o.delivery_location, 15, 8) AS deliveryGeoJson
+            ST_AsGeoJSON(o.delivery_location, 8) AS deliveryGeoJson
      FROM orders o JOIN customers c ON c.customer_id = o.customer_id
      ORDER BY o.order_date DESC LIMIT 200`
   );
-  const ids = orders.map((order) => order.id);
-  const itemRows = ids.length
-    ? (await pool.query(
-      `SELECT oi.order_id AS orderId, oi.product_id AS productId, p.product_name AS productName,
-              oi.quantity, oi.unit_price AS unitPrice
-       FROM order_items oi JOIN products p ON p.product_id = oi.product_id
-       WHERE oi.order_id IN (?) ORDER BY oi.order_id`,
-      [ids]
-    ))[0]
-    : [];
-  const itemsByOrder = new Map();
-  for (const item of itemRows) {
-    const list = itemsByOrder.get(item.orderId) || [];
-    list.push(item);
-    itemsByOrder.set(item.orderId, list);
-  }
-  res.json({ data: orders.map((order) => {
-    const { deliveryGeoJson, ...data } = order;
-    return {
-      ...data,
-      deliveryLocation: deliveryGeoJson ? JSON.parse(deliveryGeoJson) : null,
-      items: itemsByOrder.get(order.id) || []
-    };
-  }) });
+  res.json({ data: await attachOrderItems(orders) });
 }));
 
-adminRouter.patch('/:id/status', asyncHandler(async (req, res) => {
+adminRouter.patch('/:id/status', updateOrderStatus(null));
+
+sellerRouter.get('/orders', asyncHandler(async (req, res) => {
+  const storeId = await getSellerStoreId(req.user.sub);
+  const [orders] = await pool.execute(
+    `SELECT o.order_id AS id, o.order_date AS orderDate, o.order_status AS status,
+            o.total_amount AS totalAmount, o.store_id AS storeId, c.customer_name AS customerName,
+            c.phone, c.address, ST_AsGeoJSON(o.delivery_location, 8) AS deliveryGeoJson
+     FROM orders o JOIN customers c ON c.customer_id = o.customer_id
+     WHERE o.store_id = ? ORDER BY o.order_date DESC LIMIT 200`,
+    [storeId]
+  );
+  res.json({ data: await attachOrderItems(orders) });
+}));
+
+sellerRouter.patch('/orders/:id/status', updateOrderStatus(async (req) => getSellerStoreId(req.user.sub)));
+
+sellerRouter.get('/products', asyncHandler(async (req, res) => {
+  await getSellerStoreId(req.user.sub);
+  const [products] = await pool.query(
+    `SELECT p.product_id AS id, p.product_name AS name, p.price, p.stock,
+            p.category_id AS categoryId, c.category_name AS categoryName
+     FROM products p JOIN categories c ON c.category_id = p.category_id
+     ORDER BY p.product_name`
+  );
+  res.json({ data: products });
+}));
+
+sellerRouter.patch('/products/:id/stock', asyncHandler(async (req, res) => {
+  await getSellerStoreId(req.user.sub);
+  const id = positiveId(req.params.id, 'productId');
+  const stock = nonNegativeNumber(req.body && req.body.stock, 'stock', { integer: true });
+  const [result] = await pool.execute('UPDATE products SET stock = ? WHERE product_id = ?', [stock, id]);
+  if (!result.affectedRows) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
+  res.json({ data: { id, stock } });
+}));
+
+function updateOrderStatus(getStoreIdForRequest) {
+  return asyncHandler(async (req, res) => {
   const id = positiveId(req.params.id, 'orderId');
   const status = req.body && req.body.status;
   if (!allowedStatuses.has(status)) throw new HttpError(400, 'Status pesanan tidak valid.', 'VALIDATION_ERROR');
+  const storeId = getStoreIdForRequest ? await getStoreIdForRequest(req) : null;
   const connection = await pool.getConnection();
   let transactionStarted = false;
   try {
     await connection.beginTransaction();
     transactionStarted = true;
-    const [orders] = await connection.execute(
-      'SELECT order_status AS status FROM orders WHERE order_id = ? FOR UPDATE',
-      [id]
-    );
+    const [orders] = storeId === null
+      ? await connection.execute('SELECT order_status AS status FROM orders WHERE order_id = ? FOR UPDATE', [id])
+      : await connection.execute('SELECT order_status AS status FROM orders WHERE order_id = ? AND store_id = ? FOR UPDATE', [id, storeId]);
     if (!orders.length) throw new HttpError(404, 'Pesanan tidak ditemukan.', 'NOT_FOUND');
     const current = orders[0].status;
     const validTransition =
@@ -183,7 +232,46 @@ adminRouter.patch('/:id/status', asyncHandler(async (req, res) => {
   } finally {
     connection.release();
   }
-}));
+  });
+}
+
+async function getSellerStoreId(userId) {
+  const [users] = await pool.execute(
+    `SELECT store_id AS storeId FROM users WHERE user_id = ? AND role = 'penjual'`,
+    [positiveId(userId, 'userId')]
+  );
+  if (!users.length || !users[0].storeId) {
+    throw new HttpError(403, 'Akun penjual belum ditautkan ke toko melalui store_id.', 'SELLER_STORE_MISSING');
+  }
+  return users[0].storeId;
+}
+
+async function attachOrderItems(orders) {
+  const ids = orders.map((order) => order.id);
+  const itemRows = ids.length
+    ? (await pool.query(
+      `SELECT oi.order_id AS orderId, oi.product_id AS productId, p.product_name AS productName,
+              oi.quantity, oi.unit_price AS unitPrice
+       FROM order_items oi JOIN products p ON p.product_id = oi.product_id
+       WHERE oi.order_id IN (?) ORDER BY oi.order_id`,
+      [ids]
+    ))[0]
+    : [];
+  const itemsByOrder = new Map();
+  for (const item of itemRows) {
+    const list = itemsByOrder.get(item.orderId) || [];
+    list.push(item);
+    itemsByOrder.set(item.orderId, list);
+  }
+  return orders.map((order) => {
+    const { deliveryGeoJson, ...data } = order;
+    return {
+      ...data,
+      deliveryLocation: parseGeoJson(deliveryGeoJson),
+      items: itemsByOrder.get(order.id) || []
+    };
+  });
+}
 
 function optionalText(value, maxLength) {
   if (value === undefined || value === null || value === '') return null;
@@ -209,4 +297,4 @@ function normalizeItems(items) {
   return Array.from(quantities, ([productId, quantity]) => ({ productId, quantity }));
 }
 
-module.exports = { adminRouter, publicRouter };
+module.exports = { adminRouter, publicRouter, sellerRouter };

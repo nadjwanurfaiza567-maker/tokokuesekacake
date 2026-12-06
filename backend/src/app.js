@@ -2,7 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const pool = require('./config/database');
-const { requireAdmin } = require('./middleware/auth');
+const { requireAdmin, requireRole } = require('./middleware/auth');
 const { errorHandler, notFound } = require('./middleware/error-handler');
 const { HttpError } = require('./utils/errors');
 const authRoutes = require('./routes/auth');
@@ -34,6 +34,7 @@ app.use('/api', catalogRoutes.publicRouter);
 app.use('/api/orders', orderRoutes.publicRouter);
 app.use('/api/admin', requireAdmin, catalogRoutes.adminRouter);
 app.use('/api/admin/orders', requireAdmin, orderRoutes.adminRouter);
+app.use('/api/seller', requireRole('penjual'), orderRoutes.sellerRouter);
 app.use(notFound);
 app.use(errorHandler);
 

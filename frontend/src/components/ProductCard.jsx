@@ -20,7 +20,9 @@ export default function ProductCard({ product, onAdd }) {
             <h3 className="font-display text-xl font-semibold text-cocoa">{product.name}</h3>
             {product.description && <p className="mt-2 line-clamp-2 min-h-10 text-sm leading-5 text-cocoa/60">{product.description}</p>}
           </div>
-          <p className="shrink-0 rounded-full bg-cream px-3 py-1.5 text-xs font-bold text-rose">{Number(product.stock)} stok</p>
+          <p className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ${product.stock <= 5 && !soldOut ? 'bg-amber-50 text-amber-800' : 'bg-cream text-rose'}`}>
+            {soldOut ? 'Habis' : product.stock <= 5 ? `Menipis · ${Number(product.stock)}` : `${Number(product.stock)} stok`}
+          </p>
         </div>
         <div className="mt-5 flex items-center justify-between border-t border-cocoa/10 pt-4">
           <span className="font-semibold text-cocoa">{formatRupiah(product.price)}</span>

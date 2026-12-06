@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { CircleMarker, MapContainer, Polygon, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 
 const TOBOALI_FALLBACK = [-3.005, 107.87];
+const ZONE_COLORS = ['#b86d67', '#5f8c79', '#9c78a9', '#cb8f42', '#617eaa', '#c06e8a'];
 
 function FitMap({ stores, zones, selectedLocation }) {
   const map = useMap();
@@ -57,11 +58,15 @@ export default function MapView({ stores = [], zones = [], selectedLocation, onL
             <Popup><strong>{store.name}</strong><br />{store.address}</Popup>
           </CircleMarker>
         ))}
-        {zones.map((zone) => zone.area && (
+        {zones.map((zone, index) => zone.area && (
           <Polygon
             key={zone.id}
             positions={zone.area.coordinates.map((ring) => ring.map(([lng, lat]) => [lat, lng]))}
-            pathOptions={{ color: '#b86d67', fillColor: '#e8b8aa', fillOpacity: 0.24 }}
+            pathOptions={{
+              color: ZONE_COLORS[index % ZONE_COLORS.length],
+              fillColor: ZONE_COLORS[index % ZONE_COLORS.length],
+              fillOpacity: 0.2
+            }}
           >
             <Popup>{zone.name} · ongkir {Number(zone.deliveryFee).toLocaleString('id-ID')}</Popup>
           </Polygon>

@@ -1,18 +1,24 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, MapPinned, PackageCheck } from 'lucide-react';
+import { CheckCircle2, LocateFixed, MapPinned, PackageCheck } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api, formatRupiah } from '../api/client';
 import MapView from '../components/MapView';
 import PageIntro from '../components/PageIntro';
 import { useCart } from '../context/CartContext';
+import { useAuth } from '../context/AuthContext';
 
 export default function CheckoutPage() {
   const { items, subtotal, clearCart } = useCart();
+  const { token, user } = useAuth();
   const [stores, setStores] = useState([]);
   const [zones, setZones] = useState([]);
   const [storeId, setStoreId] = useState('');
   const [location, setLocation] = useState(null);
-  const [customer, setCustomer] = useState({ name: '', phone: '', address: '' });
+  const [customer, setCustomer] = useState({
+    name: user && user.fullName ? user.fullName : '',
+    phone: user && user.phone ? user.phone : '',
+    address: ''
+  });
   const [quote, setQuote] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,28 +35,36 @@ export default function CheckoutPage() {
   function changeLocation(point) {
     setLocation(point);
     setQuote(null);
+    setError('');
+    if (!storeId) return;
+    setBusy(true);
+    api('/zones/quote', {
+      method: 'POST',
+      body: { storeId: Number(storeId), location: point }
+    }).then((result) => {
+      setQuote(result);
+      if (!result.eligible) setError(`${result.message} Jarak dari toko sekitar ${result.distanceMeters.toLocaleString('id-ID')} m.`);
+    }).catch((requestError) => setError(requestError.message))
+      .finally(() => setBusy(false));
   }
 
-  async function checkDelivery() {
-    if (!storeId || !location) {
-      setError('Pilih toko dan tekan peta untuk menentukan titik pengantaran.');
+  function useCurrentLocation() {
+    setError('');
+    if (!navigator.geolocation) {
+      setError('Browser ini tidak menyediakan fitur lokasi. Silakan pilih titik di peta.');
       return;
     }
     setBusy(true);
-    setError('');
-    setQuote(null);
-    try {
-      const result = await api('/zones/quote', {
-        method: 'POST',
-        body: { storeId: Number(storeId), location }
-      });
-      setQuote(result);
-      if (!result.eligible) setError(result.message);
-    } catch (requestError) {
-      setError(requestError.message);
-    } finally {
-      setBusy(false);
-    }
+    navigator.geolocation.getCurrentPosition(
+      (position) => changeLocation({ lat: position.coords.latitude, lng: position.coords.longitude }),
+      (geoError) => {
+        setBusy(false);
+        setError(geoError.code === geoError.PERMISSION_DENIED
+          ? 'Izin lokasi ditolak. Anda tetap dapat memilih titik di peta.'
+          : 'Lokasi saat ini tidak dapat diperoleh. Silakan pilih titik di peta.');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
+    );
   }
 
   async function submitOrder(event) {
@@ -61,6 +75,7 @@ export default function CheckoutPage() {
     try {
       const order = await api('/orders', {
         method: 'POST',
+        token,
         body: {
           storeId: Number(storeId),
           customer: { ...customer, location },
@@ -108,19 +123,20 @@ export default function CheckoutPage() {
         <div className="space-y-5">
           <div className="rounded-[1.5rem] border border-cocoa/10 bg-white p-5 shadow-sm sm:p-7">
             <div className="flex items-center justify-between gap-4">
-              <div><h2 className="font-display text-2xl font-semibold text-cocoa">Lokasi pengantaran</h2><p className="mt-1 text-sm text-cocoa/60">Klik peta untuk menandai alamat penerima.</p></div>
+              <div><h2 className="font-display text-2xl font-semibold text-cocoa">Lokasi pengantaran</h2><p className="mt-1 text-sm text-cocoa/60">Klik peta untuk cek zona dan ongkir otomatis.</p></div>
               <MapPinned className="shrink-0 text-rose" />
             </div>
             {stores.length > 1 && <select value={storeId} onChange={(event) => { setStoreId(event.target.value); setQuote(null); }} className="mt-5 w-full rounded-xl border border-cocoa/15 bg-cream px-4 py-3 text-cocoa"><option value="">Pilih toko</option>{stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}</select>}
             <MapView stores={stores} zones={zones.filter((zone) => !storeId || zone.storeId === Number(storeId))} selectedLocation={location} onLocationSelect={changeLocation} className="mt-5 h-[340px]" />
-            <button type="button" disabled={busy || !location} onClick={checkDelivery} className="mt-4 w-full rounded-full border border-rose px-5 py-3 font-semibold text-rose hover:bg-blush disabled:opacity-40">{busy ? 'Memeriksa...' : 'Cek zona & ongkir'}</button>
-            {quote && quote.eligible && <p className="mt-3 rounded-xl bg-green-50 p-3 text-sm text-green-800">Zona {quote.zone.name} · ongkir {formatRupiah(quote.deliveryFee)}</p>}
+            <button type="button" disabled={busy} onClick={useCurrentLocation} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-full border border-rose px-5 py-3 font-semibold text-rose hover:bg-blush disabled:opacity-40"><LocateFixed size={17} /> Gunakan lokasi GPS</button>
+            {busy && <p className="mt-3 text-center text-sm text-cocoa/60">Memeriksa titik lokasi...</p>}
+            {quote && quote.eligible && <p className="mt-3 rounded-xl bg-green-50 p-3 text-sm text-green-800">Zona {quote.zone.name} · ongkir {formatRupiah(quote.deliveryFee)} · jarak toko {quote.distanceMeters.toLocaleString('id-ID')} m</p>}
           </div>
           <form id="checkout-form" onSubmit={submitOrder} className="rounded-[1.5rem] border border-cocoa/10 bg-white p-5 shadow-sm sm:p-7">
             <h2 className="font-display text-2xl font-semibold text-cocoa">Data penerima</h2>
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               <label className="field-label">Nama lengkap<input required maxLength="100" value={customer.name} onChange={(event) => setCustomer({ ...customer, name: event.target.value })} className="field-input" /></label>
-              <label className="field-label">Nomor telepon<input type="tel" maxLength="20" value={customer.phone} onChange={(event) => setCustomer({ ...customer, phone: event.target.value })} className="field-input" /></label>
+              <label className="field-label">Nomor telepon<input required type="tel" maxLength="20" value={customer.phone} onChange={(event) => setCustomer({ ...customer, phone: event.target.value })} className="field-input" /></label>
               <label className="field-label sm:col-span-2">Alamat lengkap<input required maxLength="2000" value={customer.address} onChange={(event) => setCustomer({ ...customer, address: event.target.value })} className="field-input" /></label>
             </div>
             <p className="mt-4 text-xs leading-5 text-cocoa/55">Pin peta tersimpan sebagai lokasi pengantaran. Pastikan pin dan alamat yang ditulis sesuai.</p>
@@ -136,7 +152,7 @@ export default function CheckoutPage() {
             <div className="flex justify-between text-cocoa/65"><span>Ongkir</span><span>{quote && quote.eligible ? formatRupiah(quote.deliveryFee) : 'Cek lokasi dulu'}</span></div>
             <div className="flex justify-between border-t border-cocoa/10 pt-4 text-base font-semibold text-cocoa"><span>Total</span><span>{formatRupiah(subtotal + (quote && quote.eligible ? quote.deliveryFee : 0))}</span></div>
           </div>
-          <button form="checkout-form" type="submit" disabled={busy || !quote || !quote.eligible} className="mt-6 w-full rounded-full bg-rose px-5 py-3.5 font-semibold text-white hover:bg-cocoa disabled:cursor-not-allowed disabled:opacity-40">{busy ? 'Memproses pesanan...' : 'Buat pesanan'}</button>
+          <button form="checkout-form" type="submit" disabled={busy || !quote || !quote.eligible} className="mt-6 w-full rounded-full bg-rose px-5 py-3.5 font-semibold text-white hover:bg-cocoa disabled:cursor-not-allowed disabled:opacity-40">{busy ? 'Memproses pesanan...' : `Buat pesanan sebagai ${user && user.fullName}`}</button>
         </aside>
       </div>
     </section>

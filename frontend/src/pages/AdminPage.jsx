@@ -3,38 +3,49 @@ import { LogOut, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { api, formatRupiah } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import PageIntro from '../components/PageIntro';
+import MapView from '../components/MapView';
+import PrintReceiptButton from '../components/PrintReceiptButton';
 
 const emptyProduct = { name: '', description: '', categoryId: '', price: '', stock: '0' };
 const emptyZone = { name: '', storeId: '', deliveryFee: '', area: '' };
+const emptyStore = { name: '', address: '', phone: '', openingHours: '', lat: '', lng: '' };
 
 export default function AdminPage() {
   const { token, logout } = useAuth();
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
   const [zones, setZones] = useState([]);
+  const [stores, setStores] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [report, setReport] = useState(null);
   const [categoryName, setCategoryName] = useState('');
   const [editingCategory, setEditingCategory] = useState(null);
   const [productForm, setProductForm] = useState(emptyProduct);
   const [editingProduct, setEditingProduct] = useState(null);
   const [zoneForm, setZoneForm] = useState(emptyZone);
   const [editingZone, setEditingZone] = useState(null);
+  const [storeForm, setStoreForm] = useState(emptyStore);
+  const [editingStore, setEditingStore] = useState(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const loadData = useCallback(async (activeToken = token) => {
     const options = { token: activeToken };
-    const [categoryData, productData, zoneData, orderData] = await Promise.all([
+    const [categoryData, productData, zoneData, orderData, storeData, reportData] = await Promise.all([
       api('/admin/categories', options),
       api('/admin/products', options),
       api('/admin/zones', options),
-      api('/admin/orders', options)
+      api('/admin/orders', options),
+      api('/admin/stores', options),
+      api('/admin/reports/summary', options)
     ]);
     setCategories(categoryData);
     setProducts(productData);
     setZones(zoneData);
     setOrders(orderData);
+    setStores(storeData);
+    setReport(reportData);
   }, [token]);
 
   useEffect(() => {
@@ -51,6 +62,38 @@ export default function AdminPage() {
     setProducts([]);
     setZones([]);
     setOrders([]);
+  }
+
+  function saveStore(event) {
+    event.preventDefault();
+    const body = {
+      name: storeForm.name,
+      address: storeForm.address,
+      phone: storeForm.phone || null,
+      openingHours: storeForm.openingHours || null,
+      location: { lat: Number(storeForm.lat), lng: Number(storeForm.lng) }
+    };
+    const method = editingStore ? 'PUT' : 'POST';
+    const path = editingStore ? `/admin/stores/${editingStore}` : '/admin/stores';
+    runAction(() => api(path, { method, token, body }), 'Data toko tersimpan.')
+      .then((success) => { if (success) { setStoreForm(emptyStore); setEditingStore(null); } });
+  }
+
+  function startStoreEdit(store) {
+    const [lng, lat] = store.location.coordinates;
+    setEditingStore(store.id);
+    setStoreForm({
+      name: store.name,
+      address: store.address,
+      phone: store.phone || '',
+      openingHours: store.openingHours || '',
+      lat: String(lat),
+      lng: String(lng)
+    });
+  }
+
+  function chooseStoreLocation(point) {
+    setStoreForm({ ...storeForm, lat: point.lat.toFixed(7), lng: point.lng.toFixed(7) });
   }
 
   async function runAction(action, successMessage) {
@@ -144,8 +187,41 @@ export default function AdminPage() {
       {message && <p role="status" className="mb-4 rounded-xl bg-green-50 p-3 text-sm text-green-800">{message}</p>}
       {error && <p role="alert" className="mb-4 rounded-xl bg-red-50 p-3 text-sm text-red-800">{error}</p>}
 
+      {report && <div className="mb-8 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          ['Total pesanan', report.summary.orderCount],
+          ['Penjualan (tidak termasuk batal)', formatRupiah(report.summary.salesAmount)],
+          ['Menunggu diproses', report.summary.pendingCount || 0],
+          ['Pesanan selesai', report.summary.completedCount || 0]
+        ].map(([label, value]) => <article key={label} className="rounded-2xl bg-[#fff5ef] p-5"><p className="text-xs font-bold uppercase tracking-wider text-cocoa/55">{label}</p><p className="mt-2 font-display text-2xl font-semibold text-rose">{value}</p></article>)}
+      </div>}
+
       <div className="grid gap-8 xl:grid-cols-2">
         <div className="space-y-8">
+          <section className="rounded-[1.5rem] border border-cocoa/10 bg-white p-5 shadow-sm sm:p-7">
+            <h2 className="font-display text-2xl font-semibold text-cocoa">{editingStore ? `Ubah toko #${editingStore}` : 'Data toko & titik peta'}</h2>
+            <p className="mt-2 text-sm leading-6 text-cocoa/60">Klik peta untuk memperbarui titik lokasi. Marker berwarna menunjukkan toko yang terdaftar.</p>
+            <form onSubmit={saveStore} className="mt-4 grid gap-3 sm:grid-cols-2">
+              <input required maxLength="100" value={storeForm.name} onChange={(event) => setStoreForm({ ...storeForm, name: event.target.value })} placeholder="Nama toko" className="field-input" />
+              <input maxLength="20" value={storeForm.phone} onChange={(event) => setStoreForm({ ...storeForm, phone: event.target.value })} placeholder="Telepon" className="field-input" />
+              <input required maxLength="5000" value={storeForm.address} onChange={(event) => setStoreForm({ ...storeForm, address: event.target.value })} placeholder="Alamat toko (mis. Jl. Jenderal Sudirman)" className="field-input sm:col-span-2" />
+              <input maxLength="50" value={storeForm.openingHours} onChange={(event) => setStoreForm({ ...storeForm, openingHours: event.target.value })} placeholder="Jam buka" className="field-input sm:col-span-2" />
+              <label className="field-label">Latitude<input required type="number" step="any" min="-90" max="90" value={storeForm.lat} onChange={(event) => setStoreForm({ ...storeForm, lat: event.target.value })} className="field-input" /></label>
+              <label className="field-label">Longitude<input required type="number" step="any" min="-180" max="180" value={storeForm.lng} onChange={(event) => setStoreForm({ ...storeForm, lng: event.target.value })} className="field-input" /></label>
+              {stores.length > 0 && <div className="sm:col-span-2"><MapView stores={stores} zones={zones} selectedLocation={storeForm.lat && storeForm.lng ? { lat: Number(storeForm.lat), lng: Number(storeForm.lng) } : null} onLocationSelect={chooseStoreLocation} className="h-56" /></div>}
+              <div className="flex flex-wrap gap-2 sm:col-span-2">
+                <button disabled={busy} className="inline-flex items-center gap-2 rounded-full bg-rose px-5 py-2.5 text-sm font-semibold text-white"><Save size={15} /> {editingStore ? 'Simpan toko' : 'Tambah toko'}</button>
+                {editingStore && <button type="button" onClick={() => { setEditingStore(null); setStoreForm(emptyStore); }} className="rounded-full border px-4 py-2 text-sm">Batal</button>}
+              </div>
+            </form>
+            <div className="mt-4 divide-y divide-cocoa/10">
+              {stores.map((store) => <div key={store.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                <div><p className="font-semibold text-cocoa">#{store.id} · {store.name}</p><p className="mt-1 text-xs text-cocoa/55">{store.address}</p></div>
+                <div className="flex gap-3"><button onClick={() => startStoreEdit(store)} className="font-semibold text-rose">Ubah</button><button onClick={() => { if (window.confirm(`Hapus toko "${store.name}"? Toko yang masih memiliki zona atau pesanan tidak dapat dihapus.`)) runAction(() => api(`/admin/stores/${store.id}`, { method: 'DELETE', token }), 'Toko dihapus.'); }} className="text-cocoa/40 hover:text-red-600"><Trash2 size={16} /></button></div>
+              </div>)}
+            </div>
+          </section>
+
           <section className="rounded-[1.5rem] border border-cocoa/10 bg-white p-5 shadow-sm sm:p-7">
             <h2 className="font-display text-2xl font-semibold text-cocoa">Kategori</h2>
             <form onSubmit={saveCategory} className="mt-4 flex flex-wrap gap-2">
@@ -174,7 +250,7 @@ export default function AdminPage() {
             </form>
             <div className="mt-5 divide-y divide-cocoa/10">
               {products.map((product) => <div key={product.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
-                <div><p className="font-semibold text-cocoa">{product.name}</p><p className="mt-1 text-xs text-cocoa/55">{product.categoryName} · {formatRupiah(product.price)} · stok {product.stock}</p></div>
+                <div><p className="font-semibold text-cocoa">{product.name}</p><p className="mt-1 text-xs text-cocoa/55">{product.categoryName} · {formatRupiah(product.price)} · stok <span className={product.stock <= 5 ? 'font-bold text-amber-700' : ''}>{product.stock}{product.stock <= 5 ? ' · menipis' : ''}</span></p></div>
                 <div className="flex gap-3"><button onClick={() => startProductEdit(product)} className="font-semibold text-rose">Ubah</button><button onClick={() => { if (window.confirm(`Hapus produk "${product.name}"?`)) runAction(() => api(`/admin/products/${product.id}`, { method: 'DELETE', token }), 'Produk dihapus.'); }} aria-label={`Hapus ${product.name}`} className="text-cocoa/40 hover:text-red-600"><Trash2 size={16} /></button></div>
               </div>)}
               {!products.length && <p className="py-4 text-sm text-cocoa/55">Belum ada produk.</p>}
@@ -183,6 +259,11 @@ export default function AdminPage() {
         </div>
 
         <div className="space-y-8">
+          <section className="rounded-[1.5rem] border border-cocoa/10 bg-white p-5 shadow-sm sm:p-7">
+            <div className="flex items-center justify-between gap-3"><div><h2 className="font-display text-2xl font-semibold text-cocoa">Ringkasan 7 hari</h2><p className="mt-1 text-xs text-cocoa/55">Nilai penjualan hanya dari pesanan selesai.</p></div></div>
+            {report && <div className="mt-5 space-y-3">{report.dailySales.map((day) => <div key={day.date} className="flex items-center justify-between gap-4 rounded-xl bg-cream px-4 py-3 text-sm"><span className="text-cocoa/65">{new Date(day.date).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })} · {day.orderCount} pesanan</span><strong className="text-cocoa">{formatRupiah(day.salesAmount)}</strong></div>)}{!report.dailySales.length && <p className="py-3 text-sm text-cocoa/55">Belum ada data penjualan.</p>}</div>}
+          </section>
+
           <section className="rounded-[1.5rem] border border-cocoa/10 bg-white p-5 shadow-sm sm:p-7">
             <h2 className="font-display text-2xl font-semibold text-cocoa">{editingZone ? 'Ubah zona pengiriman' : 'Zona pengiriman'}</h2>
             <form onSubmit={saveZone} className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -219,6 +300,7 @@ export default function AdminPage() {
                 </div>
                 <p className="mt-2 text-xs leading-5 text-cocoa/60">{order.items.map((item) => `${item.productName} × ${item.quantity}`).join(' · ')}</p>
                 <p className="mt-1 text-xs text-cocoa/50">{order.address}{order.phone ? ` · ${order.phone}` : ''}</p>
+                <div className="mt-3 flex justify-end"><PrintReceiptButton order={order} /></div>
               </article>)}
               {!orders.length && <p className="py-5 text-center text-sm text-cocoa/55">Belum ada pesanan masuk.</p>}
             </div>

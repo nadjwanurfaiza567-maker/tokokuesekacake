@@ -1,7 +1,7 @@
 const express = require('express');
 const pool = require('../config/database');
 const { asyncHandler, HttpError } = require('../utils/errors');
-const { parseGeoJson, polygonWkt } = require('../utils/geo');
+const { parseGeoJson, pointWkt, polygonWkt } = require('../utils/geo');
 const { coordinates, polygonCoordinates, positiveId } = require('../utils/validation');
 
 const publicRouter = express.Router();
@@ -49,7 +49,7 @@ publicRouter.get('/products/:id', asyncHandler(async (req, res) => {
 publicRouter.get('/stores', asyncHandler(async (req, res) => {
   const [rows] = await pool.query(
     `SELECT store_id AS id, store_name AS name, address, phone, opening_hours AS openingHours,
-            ST_AsGeoJSON(location, 15, 8) AS locationGeoJson
+            ST_AsGeoJSON(location, 8) AS locationGeoJson
      FROM stores ORDER BY store_id`
   );
   res.json({ data: rows.map((row) => {
@@ -61,7 +61,7 @@ publicRouter.get('/stores', asyncHandler(async (req, res) => {
 publicRouter.get('/stores/:id', asyncHandler(async (req, res) => {
   const [rows] = await pool.execute(
     `SELECT store_id AS id, store_name AS name, address, phone, opening_hours AS openingHours,
-            ST_AsGeoJSON(location, 15, 8) AS locationGeoJson
+            ST_AsGeoJSON(location, 8) AS locationGeoJson
      FROM stores WHERE store_id = ?`,
     [positiveId(req.params.id)]
   );
@@ -75,11 +75,11 @@ publicRouter.get('/zones', asyncHandler(async (req, res) => {
   const [rows] = storeId === null
     ? await pool.query(
       `SELECT zone_id AS id, store_id AS storeId, zone_name AS name, delivery_fee AS deliveryFee,
-              ST_AsGeoJSON(area, 15, 8) AS areaGeoJson FROM delivery_zones ORDER BY zone_name`
+              ST_AsGeoJSON(area, 8) AS areaGeoJson FROM delivery_zones ORDER BY zone_name`
     )
     : await pool.execute(
       `SELECT zone_id AS id, store_id AS storeId, zone_name AS name, delivery_fee AS deliveryFee,
-              ST_AsGeoJSON(area, 15, 8) AS areaGeoJson FROM delivery_zones WHERE store_id = ? ORDER BY zone_name`,
+              ST_AsGeoJSON(area, 8) AS areaGeoJson FROM delivery_zones WHERE store_id = ? ORDER BY zone_name`,
       [storeId]
     );
   res.json({ data: rows.map((row) => {
@@ -94,6 +94,14 @@ publicRouter.post('/zones/quote', asyncHandler(async (req, res) => {
   const [stores] = await pool.execute('SELECT store_id FROM stores WHERE store_id = ?', [storeId]);
   if (!stores.length) throw new HttpError(404, 'Toko tidak ditemukan.', 'NOT_FOUND');
   const wkt = `POINT(${point.lng} ${point.lat})`;
+  const [distances] = await pool.execute(
+    `SELECT ST_Distance_Sphere(
+       location,
+       ST_GeomFromText(?, 4326, 'axis-order=long-lat')
+     ) AS distanceMeters FROM stores WHERE store_id = ?`,
+    [wkt, storeId]
+  );
+  const distanceMeters = Math.round(Number(distances[0].distanceMeters));
   const [rows] = await pool.execute(
     `SELECT zone_id AS id, zone_name AS name, delivery_fee AS deliveryFee
      FROM delivery_zones
@@ -102,9 +110,70 @@ publicRouter.post('/zones/quote', asyncHandler(async (req, res) => {
     [storeId, wkt]
   );
   if (!rows.length) {
-    return res.status(200).json({ data: { eligible: false, zone: null, deliveryFee: null, message: 'Lokasi berada di luar zona pengantaran.' } });
+    return res.status(200).json({ data: { eligible: false, zone: null, deliveryFee: null, distanceMeters, message: 'Lokasi berada di luar zona pengantaran.' } });
   }
-  res.json({ data: { eligible: true, zone: rows[0], deliveryFee: rows[0].deliveryFee } });
+  res.json({ data: { eligible: true, zone: rows[0], deliveryFee: rows[0].deliveryFee, distanceMeters } });
+}));
+
+adminRouter.get('/stores', asyncHandler(async (req, res) => {
+  const [rows] = await pool.query(
+    `SELECT store_id AS id, store_name AS name, address, phone, opening_hours AS openingHours,
+            ST_AsGeoJSON(location, 8) AS locationGeoJson
+     FROM stores ORDER BY store_name`
+  );
+  res.json({ data: rows.map((row) => {
+    const { locationGeoJson, ...store } = row;
+    return { ...store, location: parseGeoJson(locationGeoJson) };
+  }) });
+}));
+
+adminRouter.post('/stores', asyncHandler(async (req, res) => {
+  const store = validateStore(req.body);
+  const [result] = await pool.execute(
+    `INSERT INTO stores (store_name, address, phone, opening_hours, location)
+     VALUES (?, ?, ?, ?, ST_GeomFromText(?, 4326, 'axis-order=long-lat'))`,
+    [store.name, store.address, store.phone, store.openingHours, pointWkt(store.location)]
+  );
+  res.status(201).json({ data: { id: result.insertId, ...store } });
+}));
+
+adminRouter.put('/stores/:id', asyncHandler(async (req, res) => {
+  const id = positiveId(req.params.id, 'storeId');
+  const store = validateStore(req.body);
+  const [result] = await pool.execute(
+    `UPDATE stores SET store_name = ?, address = ?, phone = ?, opening_hours = ?,
+     location = ST_GeomFromText(?, 4326, 'axis-order=long-lat') WHERE store_id = ?`,
+    [store.name, store.address, store.phone, store.openingHours, pointWkt(store.location), id]
+  );
+  if (!result.affectedRows) await ensureStoreExists(id);
+  res.json({ data: { id, ...store } });
+}));
+
+adminRouter.delete('/stores/:id', asyncHandler(async (req, res) => {
+  const id = positiveId(req.params.id, 'storeId');
+  const [result] = await pool.execute('DELETE FROM stores WHERE store_id = ?', [id]);
+  if (!result.affectedRows) throw new HttpError(404, 'Toko tidak ditemukan.', 'NOT_FOUND');
+  res.status(204).end();
+}));
+
+adminRouter.get('/reports/summary', asyncHandler(async (req, res) => {
+  const [[summary]] = await pool.query(
+    `SELECT COUNT(*) AS orderCount,
+            COALESCE(SUM(CASE WHEN order_status = 'COMPLETED' THEN total_amount ELSE 0 END), 0) AS salesAmount,
+            SUM(CASE WHEN order_status = 'PENDING' THEN 1 ELSE 0 END) AS pendingCount,
+            SUM(CASE WHEN order_status = 'PROCESSING' THEN 1 ELSE 0 END) AS processingCount,
+            SUM(CASE WHEN order_status = 'COMPLETED' THEN 1 ELSE 0 END) AS completedCount,
+            SUM(CASE WHEN order_status = 'CANCELLED' THEN 1 ELSE 0 END) AS cancelledCount
+     FROM orders`
+  );
+  const [dailySales] = await pool.query(
+    `SELECT DATE(order_date) AS date, COUNT(*) AS orderCount,
+            COALESCE(SUM(CASE WHEN order_status = 'COMPLETED' THEN total_amount ELSE 0 END), 0) AS salesAmount
+     FROM orders
+     WHERE order_date >= CURRENT_DATE - INTERVAL 6 DAY
+     GROUP BY DATE(order_date) ORDER BY date`
+  );
+  res.json({ data: { summary, dailySales } });
 }));
 
 adminRouter.get('/categories', asyncHandler(async (req, res) => {
@@ -190,7 +259,7 @@ adminRouter.delete('/products/:id', asyncHandler(async (req, res) => {
 adminRouter.get('/zones', asyncHandler(async (req, res) => {
   const [rows] = await pool.query(
     `SELECT zone_id AS id, store_id AS storeId, zone_name AS name, delivery_fee AS deliveryFee,
-            ST_AsGeoJSON(area, 15, 8) AS areaGeoJson FROM delivery_zones ORDER BY zone_name`
+            ST_AsGeoJSON(area, 8) AS areaGeoJson FROM delivery_zones ORDER BY zone_name`
   );
   res.json({ data: rows.map((row) => {
     const { areaGeoJson, ...zone } = row;
@@ -239,6 +308,20 @@ function text(value, field, maxLength) {
   return value.trim();
 }
 
+function validateStore(body) {
+  const name = text(body && body.name, 'Nama toko', 100);
+  const address = text(body && body.address, 'Alamat toko', 5000);
+  const phone = optionalText(body && body.phone, 'Telepon', 20);
+  const openingHours = optionalText(body && body.openingHours, 'Jam buka', 50);
+  const location = coordinates(body && body.location, 'lokasi toko');
+  return { name, address, phone, openingHours, location };
+}
+
+function optionalText(value, field, maxLength) {
+  if (value === undefined || value === null || value === '') return null;
+  return text(value, field, maxLength);
+}
+
 function wholeNumber(value, field) {
   if (value === null || value === undefined || value === '') {
     throw new HttpError(400, `${field} wajib diisi.`, 'VALIDATION_ERROR');
@@ -246,6 +329,11 @@ function wholeNumber(value, field) {
   const number = numericInput(value);
   if (!Number.isSafeInteger(number) || number < 0) throw new HttpError(400, `${field} harus bilangan bulat nol atau lebih.`, 'VALIDATION_ERROR');
   return number;
+}
+
+async function ensureStoreExists(id) {
+  const [rows] = await pool.execute('SELECT store_id FROM stores WHERE store_id = ?', [id]);
+  if (!rows.length) throw new HttpError(404, 'Toko tidak ditemukan.', 'NOT_FOUND');
 }
 
 function validateProduct(body) {

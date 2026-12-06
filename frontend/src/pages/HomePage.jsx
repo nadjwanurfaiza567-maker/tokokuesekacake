@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowDownRight, ArrowRight, Clock3, MapPin, Sparkles } from 'lucide-react';
+import { ArrowDownRight, ArrowRight, Clock3, MapPin, PackageCheck, Pin, ShoppingBag, Sparkles } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import MapView from '../components/MapView';
@@ -93,6 +93,27 @@ export default function HomePage() {
           {[['Dibuat segar', 'Bahan pilihan, diracik penuh perhatian.'], ['Pesan dengan mudah', 'Pilih kue favorit, kami siapkan untuk Anda.'], ['Antar di Toboali', 'Cek zona dan ongkos kirim sebelum memesan.']].map(([title, copy]) => (
             <div key={title} className="rounded-2xl bg-[#fff5ef] p-5"><h3 className="font-display text-lg font-semibold text-cocoa">{title}</h3><p className="mt-2 text-sm leading-6 text-cocoa/65">{copy}</p></div>
           ))}
+        </div>
+      </section>
+
+      <section className="bg-[#f8eee8] px-5 py-16 sm:px-8 lg:py-20">
+        <div className="mx-auto max-w-7xl">
+          <PageIntro eyebrow="Mudah & praktis" title="Alur Pemesanan Seka Cake" description="Empat langkah sederhana dari memilih kue sampai pesanan tiba di rumah." centered />
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              { icon: ShoppingBag, title: 'Pilih kue', text: 'Jelajahi katalog dan masukkan kue favorit ke keranjang.' },
+              { icon: Pin, title: 'Tentukan lokasi', text: 'Pilih titik peta atau gunakan GPS untuk mengecek zona dan ongkir.' },
+              { icon: PackageCheck, title: 'Pesanan diproses', text: 'Tim Seka menyiapkan pesanan dan memperbarui statusnya.' },
+              { icon: MapPin, title: 'Kue diantar', text: 'Pesanan sampai ke alamatmu. Pantau progress melalui Pesanan Saya.' }
+            ].map(({ icon: Icon, title, text }, index) => (
+              <article key={title} className="relative rounded-[1.4rem] border border-cocoa/5 bg-white p-6 shadow-sm">
+                <span className="flex h-12 w-12 items-center justify-center rounded-full bg-blush text-rose"><Icon size={21} /></span>
+                <p className="mt-5 text-[11px] font-bold uppercase tracking-widest text-rose">Langkah 0{index + 1}</p>
+                <h3 className="mt-2 font-display text-xl font-semibold text-cocoa">{title}</h3>
+                <p className="mt-2 text-sm leading-6 text-cocoa/60">{text}</p>
+              </article>
+            ))}
+          </div>
         </div>
       </section>
     </>
