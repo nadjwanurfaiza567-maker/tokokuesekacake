@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CakeSlice, ChevronDown, Menu, ShoppingBag, X } from 'lucide-react';
+import { ChevronDown, Menu, ShoppingBag, X } from 'lucide-react';
 import { Link, NavLink, Route, Routes } from 'react-router-dom';
 import { useCart } from './context/CartContext';
 import { dashboardPath, useAuth } from './context/AuthContext';
@@ -14,6 +14,7 @@ import MyOrdersPage from './pages/MyOrdersPage';
 import OrderPage from './pages/OrderPage';
 import SellerDashboardPage from './pages/SellerDashboardPage';
 import RoleDashboardPage from './pages/RoleDashboardPage';
+import ChatWidget from './components/ChatWidget';
 
 const links = [
   { to: '/', label: 'Beranda', end: true },
@@ -31,7 +32,7 @@ function Header() {
     <header className="sticky top-0 z-[1000] border-b border-cocoa/10 bg-cream/95 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-5 px-5 py-3.5 sm:px-8">
         <Link to="/" onClick={() => setOpen(false)} className="flex shrink-0 items-center gap-2.5">
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-rose text-white"><CakeSlice size={21} /></span>
+          <img src="/logo-sekacake.svg" alt="Logo Seka Cake" className="h-10 w-10 rounded-full" />
           <span><span className="block font-display text-xl font-bold leading-none text-cocoa">Seka Cake</span><span className="mt-1 block text-[9px] font-bold uppercase tracking-[.2em] text-cocoa/50">Toboali · Bangka Selatan</span></span>
         </Link>
         <nav className="hidden items-center gap-7 md:flex">
@@ -64,7 +65,7 @@ function Footer() {
 }
 
 function App() {
-  const { sessionError } = useAuth();
+  const { sessionError, user } = useAuth();
   return (
     <div className="flex min-h-screen flex-col">
       {sessionError && <p role="status" className="bg-amber-50 px-5 py-2 text-center text-xs text-amber-900">{sessionError}</p>}
@@ -85,6 +86,7 @@ function App() {
           <Route path="*" element={<section className="mx-auto max-w-xl px-5 py-24 text-center"><h1 className="font-display text-4xl font-semibold text-cocoa">Halaman tidak ditemukan</h1><Link to="/" className="mt-5 inline-block text-rose underline">Kembali ke beranda</Link></section>} />
         </Routes>
       </main>
+      {user && user.role === 'pelanggan' && <ChatWidget />}
       <Footer />
     </div>
   );

@@ -1,18 +1,21 @@
-import { CakeSlice, Plus } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import { formatRupiah } from '../api/client';
+import ProductImage from './ProductImage';
 
-const cardColors = ['bg-blush', 'bg-[#f3e8d6]', 'bg-[#e9eee2]', 'bg-[#f2e7e2]'];
-
-export default function ProductCard({ product, onAdd }) {
+export default function ProductCard({ product, onClick }) {
   const soldOut = Number(product.stock) < 1;
   return (
-    <article className="overflow-hidden rounded-[1.4rem] border border-cocoa/5 bg-white shadow-soft transition duration-300 hover:-translate-y-1">
-      <div className={`relative flex h-48 items-center justify-center ${cardColors[product.id % cardColors.length]}`}>
+    <button
+      type="button"
+      onClick={() => onClick(product)}
+      aria-label={`Lihat detail ${product.name}`}
+      className="block w-full overflow-hidden rounded-[1.4rem] border border-cocoa/5 bg-white text-left shadow-soft transition duration-300 hover:-translate-y-1 focus:outline-none focus:ring-2 focus:ring-rose"
+    >
+      <div className="relative h-52 overflow-hidden bg-blush">
+        <ProductImage src={product.imageUrl} alt={product.name} />
         <div className="absolute left-5 top-5 rounded-full bg-white/80 px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-cocoa/70">
           {product.categoryName || 'Seka pilihan'}
         </div>
-        <span className="rounded-full bg-white/60 p-7 text-rose"><CakeSlice size={48} strokeWidth={1.2} /></span>
-        <div className="absolute bottom-4 right-5 h-2 w-14 rounded-full bg-white/60" />
       </div>
       <div className="p-5">
         <div className="flex items-start justify-between gap-3">
@@ -26,11 +29,9 @@ export default function ProductCard({ product, onAdd }) {
         </div>
         <div className="mt-5 flex items-center justify-between border-t border-cocoa/10 pt-4">
           <span className="font-semibold text-cocoa">{formatRupiah(product.price)}</span>
-          <button type="button" onClick={() => onAdd(product)} disabled={soldOut} className="inline-flex items-center gap-2 rounded-full bg-cocoa px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose disabled:cursor-not-allowed disabled:opacity-40">
-            <Plus size={16} /> {soldOut ? 'Habis' : 'Tambah'}
-          </button>
+          <span className="inline-flex items-center gap-1 text-sm font-semibold text-rose">{soldOut ? 'Habis' : 'Lihat detail'} <ArrowUpRight size={15} /></span>
         </div>
       </div>
-    </article>
+    </button>
   );
 }

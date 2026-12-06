@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
-import { LogOut, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
-import { api, formatRupiah } from '../api/client';
+import { ImagePlus, LogOut, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
+import { api, formatRupiah, uploadFile } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import PageIntro from '../components/PageIntro';
 import MapView from '../components/MapView';
+import PaymentProofPanel from '../components/PaymentProofPanel';
+import ProductImage from '../components/ProductImage';
 import PrintReceiptButton from '../components/PrintReceiptButton';
 
-const emptyProduct = { name: '', description: '', categoryId: '', price: '', stock: '0' };
+const emptyProduct = { name: '', description: '', imageUrl: '', categoryId: '', price: '', stock: '0' };
 const emptyZone = { name: '', storeId: '', deliveryFee: '', area: '' };
 const emptyStore = { name: '', address: '', phone: '', openingHours: '', lat: '', lng: '' };
 
@@ -21,6 +23,8 @@ export default function AdminPage() {
   const [categoryName, setCategoryName] = useState('');
   const [editingCategory, setEditingCategory] = useState(null);
   const [productForm, setProductForm] = useState(emptyProduct);
+  const [productImage, setProductImage] = useState(null);
+  const [productImagePreview, setProductImagePreview] = useState('');
   const [editingProduct, setEditingProduct] = useState(null);
   const [zoneForm, setZoneForm] = useState(emptyZone);
   const [editingZone, setEditingZone] = useState(null);
@@ -29,6 +33,16 @@ export default function AdminPage() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!productImage) {
+      setProductImagePreview('');
+      return undefined;
+    }
+    const url = URL.createObjectURL(productImage);
+    setProductImagePreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [productImage]);
 
   const loadData = useCallback(async (activeToken = token) => {
     const options = { token: activeToken };
@@ -122,18 +136,34 @@ export default function AdminPage() {
       .then((success) => { if (success) { setCategoryName(''); setEditingCategory(null); } });
   }
 
-  function saveProduct(event) {
+  async function saveProduct(event) {
     event.preventDefault();
     const body = {
       ...productForm,
+      imageUrl: productForm.imageUrl.trim() || null,
       categoryId: Number(productForm.categoryId),
       price: Number(productForm.price),
       stock: Number(productForm.stock)
     };
     const method = editingProduct ? 'PUT' : 'POST';
     const path = editingProduct ? `/admin/products/${editingProduct}` : '/admin/products';
-    runAction(() => api(path, { method, token, body }), 'Produk tersimpan.')
-      .then((success) => { if (success) { setProductForm(emptyProduct); setEditingProduct(null); } });
+    let imageUploadError = '';
+    const success = await runAction(async () => {
+      const saved = await api(path, { method, token, body });
+      if (productImage) {
+        try {
+          await uploadFile(`/admin/products/${saved.id}/image`, productImage, { token });
+        } catch (uploadError) {
+          imageUploadError = uploadError.message;
+        }
+      }
+    }, 'Produk tersimpan.');
+    if (success) {
+      setProductForm(emptyProduct);
+      setProductImage(null);
+      setEditingProduct(null);
+      if (imageUploadError) setError(`Produk tersimpan, tetapi foto belum terunggah: ${imageUploadError}`);
+    }
   }
 
   function startProductEdit(product) {
@@ -141,10 +171,12 @@ export default function AdminPage() {
     setProductForm({
       name: product.name,
       description: product.description || '',
+      imageUrl: product.imageUrl || '',
       categoryId: String(product.categoryId),
       price: String(product.price),
       stock: String(product.stock)
     });
+    setProductImage(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -243,14 +275,17 @@ export default function AdminPage() {
               <input required min="1" step="1" type="number" value={productForm.price} onChange={(event) => setProductForm({ ...productForm, price: event.target.value })} placeholder="Harga (Rp)" className="field-input" />
               <input required min="0" step="1" type="number" value={productForm.stock} onChange={(event) => setProductForm({ ...productForm, stock: event.target.value })} placeholder="Stok" className="field-input" />
               <textarea maxLength="5000" value={productForm.description} onChange={(event) => setProductForm({ ...productForm, description: event.target.value })} placeholder="Deskripsi produk" rows="3" className="field-input sm:col-span-2" />
+              <label className="field-label sm:col-span-2">URL foto produk (opsional)<input maxLength="255" type="text" value={productForm.imageUrl} onChange={(event) => setProductForm({ ...productForm, imageUrl: event.target.value })} placeholder="https://... atau file upload" className="field-input" /></label>
+              <label className="field-label sm:col-span-2"><span className="inline-flex items-center gap-2"><ImagePlus size={16} className="text-rose" />Upload foto JPG/PNG/WEBP (maks. 5 MB)</span><input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setProductImage(event.target.files && event.target.files[0] || null)} className="field-input text-sm" /></label>
+              {(productImagePreview || productForm.imageUrl) && <div className="h-28 w-36 overflow-hidden rounded-xl bg-blush sm:col-span-2"><ProductImage src={productImagePreview || productForm.imageUrl} alt="Pratinjau foto produk" /></div>}
               <div className="flex gap-2 sm:col-span-2">
                 <button disabled={busy || !categories.length} className="inline-flex items-center gap-2 rounded-full bg-rose px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-50"><Plus size={15} /> {editingProduct ? 'Simpan perubahan' : 'Simpan produk'}</button>
-                {editingProduct && <button type="button" onClick={() => { setEditingProduct(null); setProductForm(emptyProduct); }} className="rounded-full border px-4 py-2 text-sm">Batal</button>}
+                {editingProduct && <button type="button" onClick={() => { setEditingProduct(null); setProductForm(emptyProduct); setProductImage(null); }} className="rounded-full border px-4 py-2 text-sm">Batal</button>}
               </div>
             </form>
             <div className="mt-5 divide-y divide-cocoa/10">
-              {products.map((product) => <div key={product.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
-                <div><p className="font-semibold text-cocoa">{product.name}</p><p className="mt-1 text-xs text-cocoa/55">{product.categoryName} · {formatRupiah(product.price)} · stok <span className={product.stock <= 5 ? 'font-bold text-amber-700' : ''}>{product.stock}{product.stock <= 5 ? ' · menipis' : ''}</span></p></div>
+              {products.map((product) => <div key={product.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+                <div className="flex items-center gap-3"><div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-blush"><ProductImage src={product.imageUrl} alt={product.name} /></div><div><p className="font-semibold text-cocoa">{product.name}</p><p className="mt-1 text-xs text-cocoa/55">{product.categoryName} · {formatRupiah(product.price)} · stok <span className={product.stock <= 5 ? 'font-bold text-amber-700' : ''}>{product.stock}{product.stock <= 5 ? ' · menipis' : ''}</span></p></div></div>
                 <div className="flex gap-3"><button onClick={() => startProductEdit(product)} className="font-semibold text-rose">Ubah</button><button onClick={() => { if (window.confirm(`Hapus produk "${product.name}"?`)) runAction(() => api(`/admin/products/${product.id}`, { method: 'DELETE', token }), 'Produk dihapus.'); }} aria-label={`Hapus ${product.name}`} className="text-cocoa/40 hover:text-red-600"><Trash2 size={16} /></button></div>
               </div>)}
               {!products.length && <p className="py-4 text-sm text-cocoa/55">Belum ada produk.</p>}
@@ -298,8 +333,20 @@ export default function AdminPage() {
                     {order.status === 'PROCESSING' && <><option value="COMPLETED">COMPLETED</option><option value="CANCELLED">CANCELLED</option></>}
                   </select>
                 </div>
-                <p className="mt-2 text-xs leading-5 text-cocoa/60">{order.items.map((item) => `${item.productName} × ${item.quantity}`).join(' · ')}</p>
+                <div className="mt-3 space-y-2">
+                  {order.items.map((item) => <div key={item.productId} className="flex items-center gap-2 text-xs text-cocoa/65"><div className="h-9 w-9 overflow-hidden rounded-md bg-white"><ProductImage src={item.imageUrl} alt={item.productName} /></div><span>{item.productName} × {item.quantity}</span></div>)}
+                </div>
                 <p className="mt-1 text-xs text-cocoa/50">{order.address}{order.phone ? ` · ${order.phone}` : ''}</p>
+                <PaymentProofPanel
+                  order={order}
+                  token={token}
+                  canConfirm
+                  busy={busy}
+                  onConfirm={() => runAction(
+                    () => api(`/admin/orders/${order.id}/payment-status`, { method: 'PATCH', token, body: { status: 'PAID' } }),
+                    `Pembayaran pesanan #${order.id} dikonfirmasi.`
+                  )}
+                />
                 <div className="mt-3 flex justify-end"><PrintReceiptButton order={order} /></div>
               </article>)}
               {!orders.length && <p className="py-5 text-center text-sm text-cocoa/55">Belum ada pesanan masuk.</p>}

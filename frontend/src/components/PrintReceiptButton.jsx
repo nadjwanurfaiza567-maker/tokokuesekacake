@@ -47,6 +47,8 @@ export default function PrintReceiptButton({ order }) {
       <p><strong>Telepon:</strong> ${escapeHtml(order.phone || '-')}</p>
       <p><strong>Alamat:</strong> ${escapeHtml(order.address || '-')}</p>
       <p><strong>Status:</strong> <span class="status">${escapeHtml(order.status)}</span></p>
+      <p><strong>Pengantaran:</strong> ${escapeHtml(order.deliveryMethod === 'PICKUP' ? 'Ambil di toko · ongkir Rp 0' : `Diantar kurir · ${Number(order.distanceKm || 0).toLocaleString('id-ID')} km · ongkir ${rupiah(order.deliveryFee)}`)}</p>
+      <p><strong>Pembayaran:</strong> ${escapeHtml(order.paymentMethod === 'TRANSFER_BANK' ? 'Transfer bank' : 'Tunai')} · ${escapeHtml(order.paymentStatus || 'UNPAID')}</p>
       <table><thead><tr><th>Produk</th><th class="number">Qty</th><th class="number">Harga</th><th class="number">Jumlah</th></tr></thead><tbody>${items}</tbody></table>
       <div class="total"><span>Total pesanan</span><span>${escapeHtml(rupiah(order.totalAmount))}</span></div>
       <div class="rule"></div><p>Terima kasih telah memesan di Seka Cake.</p>

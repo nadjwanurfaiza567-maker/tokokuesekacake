@@ -2,20 +2,42 @@ const express = require('express');
 const pool = require('../config/database');
 const { requireRole } = require('../middleware/auth');
 const { asyncHandler, HttpError } = require('../utils/errors');
-const { parseGeoJson, pointWkt } = require('../utils/geo');
+const {
+  MAX_DELIVERY_DISTANCE_KM,
+  isInsideBangkaBounds,
+  parseGeoJson,
+  pointWkt
+} = require('../utils/geo');
 const { coordinates, nonNegativeNumber, positiveId, positiveNumber, requiredText } = require('../utils/validation');
+const {
+  createImageUploader,
+  imagePublicPath,
+  removeStoredUpload,
+  removeUpload,
+  validateImageFile
+} = require('../utils/uploads');
 
 const publicRouter = express.Router();
 const adminRouter = express.Router();
 const sellerRouter = express.Router();
+const uploadPaymentProof = createImageUploader('payments');
 const allowedStatuses = new Set(['PENDING', 'PROCESSING', 'COMPLETED', 'CANCELLED']);
 
 publicRouter.post('/', requireRole('pelanggan'), asyncHandler(async (req, res) => {
   const { customer, storeId, items } = req.body || {};
   const customerName = requiredText(customer && customer.name, 'Nama pelanggan', 100);
   const phone = optionalText(customer && customer.phone, 20);
-  const address = requiredText(customer && customer.address, 'Alamat', 2000);
-  const location = coordinates(customer && customer.location, 'lokasi pengantaran');
+  const deliveryMethod = enumValue(req.body && req.body.deliveryMethod, ['DELIVERY', 'PICKUP'], 'Metode pengantaran');
+  const paymentMethod = enumValue(req.body && req.body.paymentMethod, ['TUNAI', 'TRANSFER_BANK'], 'Metode pembayaran');
+  const address = deliveryMethod === 'DELIVERY'
+    ? requiredText(customer && customer.address, 'Alamat', 2000)
+    : optionalAddress(customer && customer.address, 2000);
+  const location = deliveryMethod === 'DELIVERY'
+    ? coordinates(customer && customer.location, 'lokasi pengantaran')
+    : null;
+  if (location && !isInsideBangkaBounds(location)) {
+    throw new HttpError(400, 'Pilih titik pengantaran yang masih berada di Pulau Bangka.', 'OUTSIDE_BANGKA_BOUNDS');
+  }
   const validatedStoreId = positiveId(storeId, 'storeId');
   const normalizedItems = normalizeItems(items);
   const connection = await pool.getConnection();
@@ -28,14 +50,34 @@ publicRouter.post('/', requireRole('pelanggan'), asyncHandler(async (req, res) =
     const [stores] = await connection.execute('SELECT store_id FROM stores WHERE store_id = ?', [validatedStoreId]);
     if (!stores.length) throw new HttpError(404, 'Toko tidak ditemukan.', 'NOT_FOUND');
 
-    const [zones] = await connection.execute(
-      `SELECT zone_id AS id, zone_name AS name, delivery_fee AS deliveryFee
-       FROM delivery_zones
-       WHERE store_id = ? AND ST_Contains(area, ST_GeomFromText(?, 4326, 'axis-order=long-lat'))
-       ORDER BY zone_id LIMIT 1`,
-      [validatedStoreId, pointWkt(location)]
-    );
-    if (!zones.length) throw new HttpError(400, 'Lokasi berada di luar zona pengantaran.', 'OUTSIDE_DELIVERY_ZONE');
+    let zone = null;
+    let distanceKm = null;
+    let deliveryFee = 0;
+    if (deliveryMethod === 'DELIVERY') {
+      const locationWkt = pointWkt(location);
+      const [distanceRows] = await connection.execute(
+        `SELECT ST_Distance_Sphere(
+           location, ST_GeomFromText(?, 4326, 'axis-order=long-lat')
+         ) AS distanceMeters FROM stores WHERE store_id = ?`,
+        [locationWkt, validatedStoreId]
+      );
+      distanceKm = Math.round((Number(distanceRows[0].distanceMeters) / 1000) * 100) / 100;
+      if (distanceKm > MAX_DELIVERY_DISTANCE_KM) {
+        throw new HttpError(400, 'Lokasi berada di luar jangkauan kurir lokal. Silakan pilih ambil sendiri di toko.', 'OUTSIDE_DELIVERY_RANGE');
+      }
+      const [zones] = await connection.execute(
+        `SELECT zone_id AS id, zone_name AS name, delivery_fee AS deliveryFee
+         FROM delivery_zones
+         WHERE store_id = ? AND ST_Contains(area, ST_GeomFromText(?, 4326, 'axis-order=long-lat'))
+         ORDER BY zone_id LIMIT 1`,
+        [validatedStoreId, locationWkt]
+      );
+      if (!zones.length) {
+        throw new HttpError(400, 'Lokasi berada di luar zona kurir lokal. Silakan pilih ambil sendiri di toko.', 'OUTSIDE_DELIVERY_ZONE');
+      }
+      zone = zones[0];
+      deliveryFee = Number(zone.deliveryFee);
+    }
 
     const ids = normalizedItems.map((item) => item.productId);
     const [products] = await connection.query(
@@ -56,7 +98,6 @@ publicRouter.post('/', requireRole('pelanggan'), asyncHandler(async (req, res) =
       subtotal += item.unitPrice * item.quantity;
     }
 
-    const deliveryFee = Number(zones[0].deliveryFee);
     const totalAmount = Math.round((subtotal + deliveryFee) * 100) / 100;
     const [users] = await connection.execute(
       `SELECT customer_id AS customerId FROM users
@@ -67,15 +108,30 @@ publicRouter.post('/', requireRole('pelanggan'), asyncHandler(async (req, res) =
       throw new HttpError(409, 'Akun pelanggan belum terhubung ke data customer.', 'CUSTOMER_PROFILE_MISSING');
     }
     const customerId = users[0].customerId;
-    await connection.execute(
-      `UPDATE customers SET customer_name = ?, phone = ?, address = ?,
-       location = ST_GeomFromText(?, 4326, 'axis-order=long-lat') WHERE customer_id = ?`,
-      [customerName, phone, address, pointWkt(location), customerId]
-    );
+    if (location) {
+      await connection.execute(
+        `UPDATE customers SET customer_name = ?, phone = ?, address = ?,
+         location = ST_GeomFromText(?, 4326, 'axis-order=long-lat') WHERE customer_id = ?`,
+        [customerName, phone, address, pointWkt(location), customerId]
+      );
+    } else {
+      await connection.execute(
+        'UPDATE customers SET customer_name = ?, phone = ?, address = COALESCE(?, address) WHERE customer_id = ?',
+        [customerName, phone, address, customerId]
+      );
+    }
+    const locationSql = location
+      ? "ST_GeomFromText(?, 4326, 'axis-order=long-lat')"
+      : 'NULL';
+    const paymentStatus = paymentMethod === 'TRANSFER_BANK' ? 'WAITING_VERIFICATION' : 'UNPAID';
     const [orderResult] = await connection.execute(
-      `INSERT INTO orders (customer_id, store_id, order_status, delivery_location, total_amount)
-       VALUES (?, ?, 'PENDING', ST_GeomFromText(?, 4326, 'axis-order=long-lat'), ?)`,
-      [customerId, validatedStoreId, pointWkt(location), totalAmount]
+      `INSERT INTO orders (
+         customer_id, store_id, order_status, delivery_method, delivery_location,
+         distance_km, delivery_fee, payment_method, payment_status, total_amount
+       ) VALUES (?, ?, 'PENDING', ?, ${locationSql}, ?, ?, ?, ?, ?)`,
+      location
+        ? [customerId, validatedStoreId, deliveryMethod, pointWkt(location), distanceKm, deliveryFee, paymentMethod, paymentStatus, totalAmount]
+        : [customerId, validatedStoreId, deliveryMethod, distanceKm, deliveryFee, paymentMethod, paymentStatus, totalAmount]
     );
 
     for (const item of normalizedItems) {
@@ -95,7 +151,11 @@ publicRouter.post('/', requireRole('pelanggan'), asyncHandler(async (req, res) =
         subtotal: Math.round(subtotal * 100) / 100,
         deliveryFee,
         totalAmount,
-        zone: { id: zones[0].id, name: zones[0].name }
+        deliveryMethod,
+        distanceKm,
+        paymentMethod,
+        paymentStatus,
+        zone
       }
     });
   } catch (error) {
@@ -111,7 +171,11 @@ publicRouter.get('/mine', requireRole('pelanggan'), asyncHandler(async (req, res
   const [rows] = await pool.execute(
     `SELECT o.order_id AS id, o.order_date AS orderDate, o.order_status AS status,
             o.total_amount AS totalAmount, o.store_id AS storeId, c.customer_name AS customerName,
-            c.address, c.phone, ST_AsGeoJSON(o.delivery_location, 8) AS deliveryGeoJson
+            CASE WHEN o.delivery_method = 'PICKUP' THEN 'Ambil di toko' ELSE c.address END AS address,
+            c.phone, o.delivery_method AS deliveryMethod, o.distance_km AS distanceKm,
+            o.delivery_fee AS deliveryFee, o.payment_method AS paymentMethod,
+            o.payment_proof AS paymentProof, o.payment_status AS paymentStatus,
+            ST_AsGeoJSON(o.delivery_location, 8) AS deliveryGeoJson
      FROM orders o
      JOIN customers c ON c.customer_id = o.customer_id
      JOIN users u ON u.customer_id = o.customer_id
@@ -122,12 +186,66 @@ publicRouter.get('/mine', requireRole('pelanggan'), asyncHandler(async (req, res
   res.json({ data: await attachOrderItems(rows) });
 }));
 
+publicRouter.post('/:id/payment-proof', requireRole('pelanggan'), uploadPaymentProof.single('file'), asyncHandler(async (req, res) => {
+  const id = positiveId(req.params.id, 'orderId');
+  if (!req.file) throw new HttpError(400, 'Pilih bukti pembayaran terlebih dahulu.', 'FILE_REQUIRED');
+  let connection;
+  let transactionStarted = false;
+  try {
+    await validateImageFile(req.file);
+    connection = await pool.getConnection();
+    await connection.beginTransaction();
+    transactionStarted = true;
+    const [orders] = await connection.execute(
+      `SELECT o.payment_method AS paymentMethod, o.payment_status AS paymentStatus,
+              o.payment_proof AS paymentProof, o.order_status AS orderStatus
+       FROM orders o
+       JOIN users u ON u.customer_id = o.customer_id
+       WHERE o.order_id = ? AND u.user_id = ? AND u.role = 'pelanggan'
+       FOR UPDATE`,
+      [id, positiveId(req.user.sub, 'userId')]
+    );
+    if (!orders.length) throw new HttpError(404, 'Pesanan tidak ditemukan.', 'NOT_FOUND');
+    const order = orders[0];
+    if (order.paymentMethod !== 'TRANSFER_BANK') {
+      throw new HttpError(409, 'Bukti transfer hanya dapat ditambahkan untuk pembayaran transfer bank.', 'INVALID_PAYMENT_METHOD');
+    }
+    if (order.paymentStatus === 'PAID' || order.orderStatus === 'CANCELLED') {
+      throw new HttpError(409, 'Bukti pembayaran tidak dapat diubah untuk pesanan ini.', 'PAYMENT_NOT_EDITABLE');
+    }
+    const paymentProof = imagePublicPath('payments', req.file);
+    await connection.execute(
+      `UPDATE orders SET payment_proof = ?, payment_status = 'WAITING_VERIFICATION' WHERE order_id = ?`,
+      [paymentProof, id]
+    );
+    await connection.commit();
+    transactionStarted = false;
+    if (order.paymentProof) {
+      await removeStoredUpload(order.paymentProof, 'payments')
+        .catch((cleanupError) => console.error(cleanupError));
+    }
+    res.json({ data: { id, paymentProof, paymentStatus: 'WAITING_VERIFICATION' } });
+  } catch (error) {
+    if (connection && transactionStarted) {
+      await connection.rollback().catch((rollbackError) => console.error(rollbackError));
+    }
+    await removeUpload(req.file.path).catch((cleanupError) => console.error(cleanupError));
+    throw error;
+  } finally {
+    if (connection) connection.release();
+  }
+}));
+
 publicRouter.get('/:id', requireRole('pelanggan'), asyncHandler(async (req, res) => {
   const id = positiveId(req.params.id, 'orderId');
   const [orders] = await pool.execute(
     `SELECT o.order_id AS id, o.order_date AS orderDate, o.order_status AS status,
-            o.total_amount AS totalAmount, c.customer_name AS customerName, c.address,
-            c.phone, ST_AsGeoJSON(o.delivery_location, 8) AS deliveryGeoJson
+            o.total_amount AS totalAmount, c.customer_name AS customerName,
+            CASE WHEN o.delivery_method = 'PICKUP' THEN 'Ambil di toko' ELSE c.address END AS address,
+            c.phone, o.delivery_method AS deliveryMethod, o.distance_km AS distanceKm,
+            o.delivery_fee AS deliveryFee, o.payment_method AS paymentMethod,
+            o.payment_proof AS paymentProof, o.payment_status AS paymentStatus,
+            ST_AsGeoJSON(o.delivery_location, 8) AS deliveryGeoJson
      FROM orders o
      JOIN customers c ON c.customer_id = o.customer_id
      JOIN users u ON u.customer_id = o.customer_id
@@ -136,7 +254,8 @@ publicRouter.get('/:id', requireRole('pelanggan'), asyncHandler(async (req, res)
   );
   if (!orders.length) throw new HttpError(404, 'Pesanan tidak ditemukan.', 'NOT_FOUND');
   const [items] = await pool.execute(
-    `SELECT oi.product_id AS productId, p.product_name AS productName, oi.quantity, oi.unit_price AS unitPrice
+    `SELECT oi.product_id AS productId, p.product_name AS productName, p.image_url AS imageUrl,
+            oi.quantity, oi.unit_price AS unitPrice
      FROM order_items oi JOIN products p ON p.product_id = oi.product_id WHERE oi.order_id = ?`,
     [id]
   );
@@ -148,7 +267,11 @@ publicRouter.get('/:id', requireRole('pelanggan'), asyncHandler(async (req, res)
 adminRouter.get('/', asyncHandler(async (req, res) => {
   const [orders] = await pool.query(
     `SELECT o.order_id AS id, o.order_date AS orderDate, o.order_status AS status,
-            o.total_amount AS totalAmount, c.customer_name AS customerName, c.phone, c.address,
+            o.total_amount AS totalAmount, c.customer_name AS customerName, c.phone,
+            CASE WHEN o.delivery_method = 'PICKUP' THEN 'Ambil di toko' ELSE c.address END AS address,
+            o.store_id AS storeId, o.delivery_method AS deliveryMethod, o.distance_km AS distanceKm,
+            o.delivery_fee AS deliveryFee, o.payment_method AS paymentMethod,
+            o.payment_proof AS paymentProof, o.payment_status AS paymentStatus,
             ST_AsGeoJSON(o.delivery_location, 8) AS deliveryGeoJson
      FROM orders o JOIN customers c ON c.customer_id = o.customer_id
      ORDER BY o.order_date DESC LIMIT 200`
@@ -157,13 +280,18 @@ adminRouter.get('/', asyncHandler(async (req, res) => {
 }));
 
 adminRouter.patch('/:id/status', updateOrderStatus(null));
+adminRouter.patch('/:id/payment-status', updatePaymentStatus(null));
 
 sellerRouter.get('/orders', asyncHandler(async (req, res) => {
   const storeId = await getSellerStoreId(req.user.sub);
   const [orders] = await pool.execute(
     `SELECT o.order_id AS id, o.order_date AS orderDate, o.order_status AS status,
             o.total_amount AS totalAmount, o.store_id AS storeId, c.customer_name AS customerName,
-            c.phone, c.address, ST_AsGeoJSON(o.delivery_location, 8) AS deliveryGeoJson
+            c.phone, CASE WHEN o.delivery_method = 'PICKUP' THEN 'Ambil di toko' ELSE c.address END AS address,
+            o.delivery_method AS deliveryMethod, o.distance_km AS distanceKm,
+            o.delivery_fee AS deliveryFee, o.payment_method AS paymentMethod,
+            o.payment_proof AS paymentProof, o.payment_status AS paymentStatus,
+            ST_AsGeoJSON(o.delivery_location, 8) AS deliveryGeoJson
      FROM orders o JOIN customers c ON c.customer_id = o.customer_id
      WHERE o.store_id = ? ORDER BY o.order_date DESC LIMIT 200`,
     [storeId]
@@ -172,11 +300,12 @@ sellerRouter.get('/orders', asyncHandler(async (req, res) => {
 }));
 
 sellerRouter.patch('/orders/:id/status', updateOrderStatus(async (req) => getSellerStoreId(req.user.sub)));
+sellerRouter.patch('/orders/:id/payment-status', updatePaymentStatus(async (req) => getSellerStoreId(req.user.sub)));
 
 sellerRouter.get('/products', asyncHandler(async (req, res) => {
   await getSellerStoreId(req.user.sub);
   const [products] = await pool.query(
-    `SELECT p.product_id AS id, p.product_name AS name, p.price, p.stock,
+    `SELECT p.product_id AS id, p.product_name AS name, p.image_url AS imageUrl, p.price, p.stock,
             p.category_id AS categoryId, c.category_name AS categoryName
      FROM products p JOIN categories c ON c.category_id = p.category_id
      ORDER BY p.product_name`
@@ -235,6 +364,53 @@ function updateOrderStatus(getStoreIdForRequest) {
   });
 }
 
+function updatePaymentStatus(getStoreIdForRequest) {
+  return asyncHandler(async (req, res) => {
+    const id = positiveId(req.params.id, 'orderId');
+    if (!req.body || req.body.status !== 'PAID') {
+      throw new HttpError(400, 'Status pembayaran yang didukung adalah PAID.', 'VALIDATION_ERROR');
+    }
+    const storeId = getStoreIdForRequest ? await getStoreIdForRequest(req) : null;
+    const connection = await pool.getConnection();
+    let transactionStarted = false;
+    try {
+      await connection.beginTransaction();
+      transactionStarted = true;
+      const [orders] = storeId === null
+        ? await connection.execute(
+          `SELECT payment_method AS paymentMethod, payment_status AS paymentStatus,
+                  payment_proof AS paymentProof, order_status AS orderStatus
+           FROM orders WHERE order_id = ? FOR UPDATE`,
+          [id]
+        )
+        : await connection.execute(
+          `SELECT payment_method AS paymentMethod, payment_status AS paymentStatus,
+                  payment_proof AS paymentProof, order_status AS orderStatus
+           FROM orders WHERE order_id = ? AND store_id = ? FOR UPDATE`,
+          [id, storeId]
+        );
+      if (!orders.length) throw new HttpError(404, 'Pesanan tidak ditemukan.', 'NOT_FOUND');
+      const order = orders[0];
+      if (order.paymentMethod !== 'TRANSFER_BANK' || order.paymentStatus !== 'WAITING_VERIFICATION'
+        || !order.paymentProof || order.orderStatus === 'CANCELLED') {
+        throw new HttpError(409, 'Pesanan belum memiliki bukti transfer yang dapat dikonfirmasi.', 'PAYMENT_NOT_CONFIRMABLE');
+      }
+      await connection.execute(
+        `UPDATE orders SET payment_status = 'PAID' WHERE order_id = ?`,
+        [id]
+      );
+      await connection.commit();
+      transactionStarted = false;
+      res.json({ data: { id, paymentStatus: 'PAID' } });
+    } catch (error) {
+      if (transactionStarted) await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+  });
+}
+
 async function getSellerStoreId(userId) {
   const [users] = await pool.execute(
     `SELECT store_id AS storeId FROM users WHERE user_id = ? AND role = 'penjual'`,
@@ -251,7 +427,7 @@ async function attachOrderItems(orders) {
   const itemRows = ids.length
     ? (await pool.query(
       `SELECT oi.order_id AS orderId, oi.product_id AS productId, p.product_name AS productName,
-              oi.quantity, oi.unit_price AS unitPrice
+              p.image_url AS imageUrl, oi.quantity, oi.unit_price AS unitPrice
        FROM order_items oi JOIN products p ON p.product_id = oi.product_id
        WHERE oi.order_id IN (?) ORDER BY oi.order_id`,
       [ids]
@@ -280,6 +456,18 @@ function optionalText(value, maxLength) {
     throw new HttpError(400, 'Nomor telepon tidak valid.', 'VALIDATION_ERROR');
   }
   return phone;
+}
+
+function optionalAddress(value, maxLength) {
+  if (value === undefined || value === null || (typeof value === 'string' && !value.trim())) return null;
+  return requiredText(value, 'Catatan pickup', maxLength);
+}
+
+function enumValue(value, allowed, field) {
+  if (!allowed.includes(value)) {
+    throw new HttpError(400, `${field} tidak valid.`, 'VALIDATION_ERROR');
+  }
+  return value;
 }
 
 function normalizeItems(items) {

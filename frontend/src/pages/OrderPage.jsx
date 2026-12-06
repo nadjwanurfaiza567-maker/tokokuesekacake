@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import { api, formatRupiah } from '../api/client';
 import OrderProgress from '../components/OrderProgress';
 import PageIntro from '../components/PageIntro';
+import PaymentProofPanel from '../components/PaymentProofPanel';
+import ProductImage from '../components/ProductImage';
 import { useAuth } from '../context/AuthContext';
 
 export default function OrderPage() {
@@ -24,8 +26,17 @@ export default function OrderPage() {
             <div className="my-7"><OrderProgress status={order.status} /></div>
             <p className="mt-4 text-sm leading-6 text-cocoa/65">{order.customerName} · {order.address}</p>
             <div className="mt-6 space-y-3">
-              {order.items.map((item) => <div key={item.productId} className="flex justify-between gap-4 text-sm"><span className="text-cocoa/70">{item.productName} × {item.quantity}</span><span className="font-medium text-cocoa">{formatRupiah(item.unitPrice * item.quantity)}</span></div>)}
+              {order.items.map((item) => <div key={item.productId} className="flex items-center justify-between gap-4 text-sm">
+                <div className="flex items-center gap-3"><div className="h-14 w-14 overflow-hidden rounded-lg bg-blush"><ProductImage src={item.imageUrl} alt={item.productName} /></div><span className="text-cocoa/70">{item.productName} × {item.quantity}</span></div>
+                <span className="font-medium text-cocoa">{formatRupiah(item.unitPrice * item.quantity)}</span>
+              </div>)}
             </div>
+            <PaymentProofPanel
+              order={order}
+              token={token}
+              allowUpload
+              onUploaded={() => api(`/orders/${id}`, { token }).then(setOrder)}
+            />
             <div className="mt-5 flex justify-between border-t border-cocoa/10 pt-5 font-semibold text-cocoa"><span>Total pesanan</span><span>{formatRupiah(order.totalAmount)}</span></div>
           </div>
         </>

@@ -1,11 +1,24 @@
 const express = require('express');
 const pool = require('../config/database');
 const { asyncHandler, HttpError } = require('../utils/errors');
-const { parseGeoJson, pointWkt, polygonWkt } = require('../utils/geo');
+const {
+  MAX_DELIVERY_DISTANCE_KM,
+  isInsideBangkaBounds,
+  parseGeoJson,
+  pointWkt,
+  polygonWkt
+} = require('../utils/geo');
 const { coordinates, polygonCoordinates, positiveId } = require('../utils/validation');
+const {
+  createImageUploader,
+  imagePublicPath,
+  removeUpload,
+  validateImageFile
+} = require('../utils/uploads');
 
 const publicRouter = express.Router();
 const adminRouter = express.Router();
+const uploadProductImage = createImageUploader('products');
 
 publicRouter.get('/categories', asyncHandler(async (req, res) => {
   const [rows] = await pool.query('SELECT category_id AS id, category_name AS name FROM categories ORDER BY category_name');
@@ -26,7 +39,7 @@ publicRouter.get('/products', asyncHandler(async (req, res) => {
   }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const [rows] = await pool.execute(
-    `SELECT p.product_id AS id, p.product_name AS name, p.description, p.price, p.stock,
+    `SELECT p.product_id AS id, p.product_name AS name, p.description, p.image_url AS imageUrl, p.price, p.stock,
             p.category_id AS categoryId, c.category_name AS categoryName
      FROM products p JOIN categories c ON c.category_id = p.category_id
      ${where} ORDER BY p.product_name`,
@@ -37,7 +50,7 @@ publicRouter.get('/products', asyncHandler(async (req, res) => {
 
 publicRouter.get('/products/:id', asyncHandler(async (req, res) => {
   const [rows] = await pool.execute(
-    `SELECT p.product_id AS id, p.product_name AS name, p.description, p.price, p.stock,
+    `SELECT p.product_id AS id, p.product_name AS name, p.description, p.image_url AS imageUrl, p.price, p.stock,
             p.category_id AS categoryId, c.category_name AS categoryName
      FROM products p JOIN categories c ON c.category_id = p.category_id WHERE p.product_id = ?`,
     [positiveId(req.params.id)]
@@ -93,6 +106,19 @@ publicRouter.post('/zones/quote', asyncHandler(async (req, res) => {
   const point = coordinates(req.body && req.body.location);
   const [stores] = await pool.execute('SELECT store_id FROM stores WHERE store_id = ?', [storeId]);
   if (!stores.length) throw new HttpError(404, 'Toko tidak ditemukan.', 'NOT_FOUND');
+  if (!isInsideBangkaBounds(point)) {
+    return res.json({
+      data: {
+        eligible: false,
+        zone: null,
+        deliveryFee: null,
+        distanceKm: null,
+        distanceMeters: null,
+        reason: 'OUTSIDE_BANGKA_BOUNDS',
+        message: 'Titik berada di luar area Pulau Bangka. Silakan pilih ambil sendiri di toko.'
+      }
+    });
+  }
   const wkt = `POINT(${point.lng} ${point.lat})`;
   const [distances] = await pool.execute(
     `SELECT ST_Distance_Sphere(
@@ -102,6 +128,7 @@ publicRouter.post('/zones/quote', asyncHandler(async (req, res) => {
     [wkt, storeId]
   );
   const distanceMeters = Math.round(Number(distances[0].distanceMeters));
+  const distanceKm = Math.round((distanceMeters / 1000) * 100) / 100;
   const [rows] = await pool.execute(
     `SELECT zone_id AS id, zone_name AS name, delivery_fee AS deliveryFee
      FROM delivery_zones
@@ -109,10 +136,41 @@ publicRouter.post('/zones/quote', asyncHandler(async (req, res) => {
      ORDER BY zone_id LIMIT 1`,
     [storeId, wkt]
   );
-  if (!rows.length) {
-    return res.status(200).json({ data: { eligible: false, zone: null, deliveryFee: null, distanceMeters, message: 'Lokasi berada di luar zona pengantaran.' } });
+  if (distanceKm > MAX_DELIVERY_DISTANCE_KM) {
+    return res.json({
+      data: {
+        eligible: false,
+        zone: rows[0] || null,
+        deliveryFee: null,
+        distanceKm,
+        distanceMeters,
+        reason: 'OUTSIDE_DELIVERY_RANGE',
+        message: 'Lokasi berada di luar jangkauan kurir lokal. Silakan pilih ambil sendiri di toko.'
+      }
+    });
   }
-  res.json({ data: { eligible: true, zone: rows[0], deliveryFee: rows[0].deliveryFee, distanceMeters } });
+  if (!rows.length) {
+    return res.json({
+      data: {
+        eligible: false,
+        zone: null,
+        deliveryFee: null,
+        distanceKm,
+        distanceMeters,
+        reason: 'OUTSIDE_DELIVERY_ZONE',
+        message: 'Lokasi berada di luar zona kurir lokal. Silakan pilih ambil sendiri di toko.'
+      }
+    });
+  }
+  return res.json({
+    data: {
+      eligible: true,
+      zone: rows[0],
+      deliveryFee: rows[0].deliveryFee,
+      distanceKm,
+      distanceMeters
+    }
+  });
 }));
 
 adminRouter.get('/stores', asyncHandler(async (req, res) => {
@@ -183,7 +241,7 @@ adminRouter.get('/categories', asyncHandler(async (req, res) => {
 
 adminRouter.get('/products', asyncHandler(async (req, res) => {
   const [rows] = await pool.query(
-    `SELECT p.product_id AS id, p.product_name AS name, p.description, p.price, p.stock,
+    `SELECT p.product_id AS id, p.product_name AS name, p.description, p.image_url AS imageUrl, p.price, p.stock,
             p.category_id AS categoryId, c.category_name AS categoryName
      FROM products p JOIN categories c ON c.category_id = p.category_id
      ORDER BY p.product_name`
@@ -219,27 +277,43 @@ adminRouter.delete('/categories/:id', asyncHandler(async (req, res) => {
 }));
 
 adminRouter.post('/products', asyncHandler(async (req, res) => {
-  const { name, description, categoryId, price, stock } = validateProduct(req.body);
+  const { name, description, imageUrl, categoryId, price, stock } = validateProduct(req.body);
   const [result] = await pool.execute(
-    'INSERT INTO products (category_id, product_name, description, price, stock) VALUES (?, ?, ?, ?, ?)',
-    [categoryId, name, description, price, stock]
+    'INSERT INTO products (category_id, product_name, description, image_url, price, stock) VALUES (?, ?, ?, ?, ?, ?)',
+    [categoryId, name, description, imageUrl, price, stock]
   );
-  res.status(201).json({ data: { id: result.insertId, name, description, categoryId, price, stock } });
+  res.status(201).json({ data: { id: result.insertId, name, description, imageUrl, categoryId, price, stock } });
 }));
 
 adminRouter.put('/products/:id', asyncHandler(async (req, res) => {
   const id = positiveId(req.params.id);
-  const { name, description, categoryId, price, stock } = validateProduct(req.body);
+  const { name, description, imageUrl, categoryId, price, stock } = validateProduct(req.body);
   const [result] = await pool.execute(
-    `UPDATE products SET category_id = ?, product_name = ?, description = ?, price = ?, stock = ?
+    `UPDATE products SET category_id = ?, product_name = ?, description = ?, image_url = ?, price = ?, stock = ?
      WHERE product_id = ?`,
-    [categoryId, name, description, price, stock, id]
+    [categoryId, name, description, imageUrl, price, stock, id]
   );
   if (!result.affectedRows) {
     const [existing] = await pool.execute('SELECT product_id FROM products WHERE product_id = ?', [id]);
     if (!existing.length) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
   }
-  res.json({ data: { id, name, description, categoryId, price, stock } });
+  res.json({ data: { id, name, description, imageUrl, categoryId, price, stock } });
+}));
+
+adminRouter.post('/products/:id/image', uploadProductImage.single('file'), asyncHandler(async (req, res) => {
+  const id = positiveId(req.params.id, 'productId');
+  if (!req.file) throw new HttpError(400, 'Pilih file gambar produk terlebih dahulu.', 'FILE_REQUIRED');
+  try {
+    await validateImageFile(req.file);
+    const [existing] = await pool.execute('SELECT product_id FROM products WHERE product_id = ?', [id]);
+    if (!existing.length) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
+    const imageUrl = imagePublicPath('products', req.file);
+    await pool.execute('UPDATE products SET image_url = ? WHERE product_id = ?', [imageUrl, id]);
+    res.json({ data: { id, imageUrl } });
+  } catch (error) {
+    await removeUpload(req.file.path).catch((cleanupError) => console.error(cleanupError));
+    throw error;
+  }
 }));
 
 adminRouter.patch('/products/:id/stock', asyncHandler(async (req, res) => {
@@ -338,13 +412,31 @@ async function ensureStoreExists(id) {
 
 function validateProduct(body) {
   const name = text(body && body.name, 'Nama produk', 150);
-  const description = body && body.description === undefined ? null : String(body.description).trim();
+  const rawDescription = body && body.description;
+  const description = rawDescription === undefined || rawDescription === null ? null : String(rawDescription).trim() || null;
   if (description && description.length > 65535) throw new HttpError(400, 'Deskripsi terlalu panjang.', 'VALIDATION_ERROR');
+  const imageUrl = optionalImageUrl(body && body.imageUrl);
   const categoryId = positiveId(body && body.categoryId, 'categoryId');
   const price = numericInput(body && body.price);
   if (!Number.isFinite(price) || price <= 0 || price > 99999999.99) throw new HttpError(400, 'Harga harus lebih dari nol dan sesuai batas database.', 'VALIDATION_ERROR');
   const stock = wholeNumber(body && body.stock, 'Stok');
-  return { name, description, categoryId, price: Math.round(price * 100) / 100, stock };
+  return { name, description, imageUrl, categoryId, price: Math.round(price * 100) / 100, stock };
+}
+
+function optionalImageUrl(value) {
+  const imageUrl = optionalText(value, 'URL gambar', 255);
+  if (!imageUrl) return null;
+  if (/^\/uploads\/products\/[A-Za-z0-9._-]+$/.test(imageUrl)) return imageUrl;
+  let parsed;
+  try {
+    parsed = new URL(imageUrl);
+  } catch {
+    throw new HttpError(400, 'URL gambar harus berupa alamat HTTP/HTTPS atau file upload produk.', 'VALIDATION_ERROR');
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new HttpError(400, 'URL gambar harus menggunakan HTTP atau HTTPS.', 'VALIDATION_ERROR');
+  }
+  return imageUrl;
 }
 
 function validateZone(body) {

@@ -19,21 +19,29 @@ export function CartProvider({ children }) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
   }, [items]);
 
-  function addItem(product) {
+  function addItem(product, requestedQuantity = 1) {
     if (Number(product.stock) < 1) return;
     setItems((current) => {
       const found = current.find((item) => item.id === product.id);
       if (found) {
         return current.map((item) => item.id === product.id
-          ? { ...item, quantity: Math.min(item.quantity + 1, product.stock), stock: product.stock }
+          ? {
+            ...item,
+            name: product.name,
+            price: Number(product.price),
+            imageUrl: product.imageUrl || null,
+            stock: Number(product.stock),
+            quantity: Math.min(item.quantity + requestedQuantity, Number(product.stock))
+          }
           : item);
       }
       return [...current, {
         id: product.id,
         name: product.name,
         price: Number(product.price),
-        quantity: 1,
-        stock: product.stock
+        imageUrl: product.imageUrl || null,
+        quantity: Math.min(requestedQuantity, Number(product.stock)),
+        stock: Number(product.stock)
       }];
     });
   }

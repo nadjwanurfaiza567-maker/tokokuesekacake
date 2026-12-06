@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react';
 import { CircleMarker, MapContainer, Polygon, Popup, TileLayer, useMap, useMapEvents } from 'react-leaflet';
 
-const TOBOALI_FALLBACK = [-3.005, 107.87];
+const TOBOALI_FALLBACK = [-3.0118, 106.4572];
 const ZONE_COLORS = ['#b86d67', '#5f8c79', '#9c78a9', '#cb8f42', '#617eaa', '#c06e8a'];
 
 function FitMap({ stores, zones, selectedLocation }) {
@@ -37,13 +37,13 @@ function LocationPicker({ selectedLocation, onLocationSelect }) {
   ) : null;
 }
 
-export default function MapView({ stores = [], zones = [], selectedLocation, onLocationSelect, className = '' }) {
+export default function MapView({ stores = [], zones = [], selectedLocation, onLocationSelect, allowedBounds, className = '' }) {
   const center = stores[0] && stores[0].location
     ? [stores[0].location.coordinates[1], stores[0].location.coordinates[0]]
     : TOBOALI_FALLBACK;
   return (
     <div className={`map-frame ${className}`}>
-      <MapContainer center={center} zoom={13} scrollWheelZoom={false} className="h-full w-full">
+      <MapContainer center={center} zoom={13} scrollWheelZoom={false} maxBounds={allowedBounds} maxBoundsViscosity={allowedBounds ? 1 : undefined} className="h-full w-full">
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"

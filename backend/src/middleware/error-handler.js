@@ -4,6 +4,15 @@ function notFound(req, res) {
 
 function errorHandler(error, req, res, next) {
   if (res.headersSent) return next(error);
+  if (error.name === 'MulterError') {
+    const tooLarge = error.code === 'LIMIT_FILE_SIZE';
+    return res.status(tooLarge ? 413 : 400).json({
+      error: {
+        code: error.code,
+        message: tooLarge ? 'Ukuran gambar maksimal 5 MB.' : 'Upload gambar tidak valid.'
+      }
+    });
+  }
   if (error.code === 'ER_DUP_ENTRY') {
     return res.status(409).json({ error: { code: 'CONFLICT', message: 'Data dengan nilai tersebut sudah ada.' } });
   }

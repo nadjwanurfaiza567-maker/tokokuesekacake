@@ -4,6 +4,9 @@ import { api, formatRupiah } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import OrderProgress from '../components/OrderProgress';
 import PageIntro from '../components/PageIntro';
+import PaymentProofPanel from '../components/PaymentProofPanel';
+import ProductImage from '../components/ProductImage';
+import SellerChatPanel from '../components/SellerChatPanel';
 import PrintReceiptButton from '../components/PrintReceiptButton';
 
 export default function SellerDashboardPage() {
@@ -70,6 +73,22 @@ export default function SellerDashboardPage() {
     }
   }
 
+  async function confirmPayment(order) {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      await api(`/seller/orders/${order.id}/payment-status`, { method: 'PATCH', token, body: { status: 'PAID' } });
+      await loadData();
+      setMessage(`Pembayaran pesanan #${order.id} dikonfirmasi.`);
+    } catch (requestError) {
+      if (requestError.status === 401) logout();
+      setError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const pendingCount = orders.filter((order) => order.status === 'PENDING').length;
   const lowStock = products.filter((product) => Number(product.stock) <= 5).length;
 
@@ -106,9 +125,13 @@ export default function SellerDashboardPage() {
                 </div>
                 <div className="my-5"><OrderProgress status={order.status} /></div>
                 <div className="space-y-2 border-t border-cocoa/10 pt-3">
-                  {order.items.map((item) => <div key={item.productId} className="flex justify-between gap-3 text-sm"><span className="text-cocoa/70">{item.productName} × {item.quantity}</span><span className="text-cocoa">{formatRupiah(item.unitPrice * item.quantity)}</span></div>)}
+                  {order.items.map((item) => <div key={item.productId} className="flex items-center justify-between gap-3 text-sm">
+                    <div className="flex items-center gap-3"><div className="h-12 w-12 overflow-hidden rounded-lg bg-white"><ProductImage src={item.imageUrl} alt={item.productName} /></div><span className="text-cocoa/70">{item.productName} × {item.quantity}</span></div>
+                    <span className="text-cocoa">{formatRupiah(item.unitPrice * item.quantity)}</span>
+                  </div>)}
                 </div>
                 <p className="mt-3 text-xs leading-5 text-cocoa/55">{order.address}{order.phone ? ` · ${order.phone}` : ''}</p>
+                <PaymentProofPanel order={order} token={token} canConfirm onConfirm={() => confirmPayment(order)} busy={busy} />
                 <div className="mt-3 flex justify-end"><PrintReceiptButton order={order} /></div>
               </article>
             ))}
@@ -122,7 +145,10 @@ export default function SellerDashboardPage() {
           <div className="mt-5 divide-y divide-cocoa/10">
             {products.map((product) => (
               <div key={product.id} className="py-4">
-                <div className="flex items-start justify-between gap-3"><div><p className="font-semibold text-cocoa">{product.name}</p><p className="mt-1 text-xs text-cocoa/55">{product.categoryName} · {formatRupiah(product.price)}</p></div><span className={`rounded-full px-2.5 py-1 text-xs font-bold ${product.stock <= 5 ? 'bg-amber-50 text-amber-800' : 'bg-green-50 text-green-800'}`}>{product.stock} stok</span></div>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3"><div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-blush"><ProductImage src={product.imageUrl} alt={product.name} /></div><div><p className="font-semibold text-cocoa">{product.name}</p><p className="mt-1 text-xs text-cocoa/55">{product.categoryName} · {formatRupiah(product.price)}</p></div></div>
+                  <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${product.stock <= 5 ? 'bg-amber-50 text-amber-800' : 'bg-green-50 text-green-800'}`}>{product.stock} stok</span>
+                </div>
                 <div className="mt-3 flex gap-2">
                   <input aria-label={`Stok ${product.name}`} type="number" min="0" step="1" value={stockEdits[product.id] ?? product.stock} onChange={(event) => setStockEdits({ ...stockEdits, [product.id]: event.target.value })} className="field-input mt-0 py-2" />
                   <button disabled={busy} onClick={() => updateStock(product)} className="inline-flex shrink-0 items-center gap-2 rounded-full bg-cocoa px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"><Save size={14} /> Simpan</button>
@@ -133,6 +159,7 @@ export default function SellerDashboardPage() {
           </div>
         </section>
       </div>
+      <div className="mt-8"><SellerChatPanel token={token} /></div>
     </section>
   );
 }
