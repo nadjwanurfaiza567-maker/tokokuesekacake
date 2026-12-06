@@ -8,7 +8,8 @@ const {
   parseGeoJson,
   pointWkt
 } = require('../utils/geo');
-const { coordinates, nonNegativeNumber, positiveId, positiveNumber, requiredText } = require('../utils/validation');
+const { coordinates, positiveId, positiveNumber, requiredText } = require('../utils/validation');
+const { getSellerStoreId } = require('../utils/seller');
 const {
   createImageUploader,
   imagePublicPath,
@@ -18,7 +19,6 @@ const {
 } = require('../utils/uploads');
 
 const publicRouter = express.Router();
-const adminRouter = express.Router();
 const sellerRouter = express.Router();
 const uploadPaymentProof = createImageUploader('payments');
 const allowedStatuses = new Set(['PENDING', 'PROCESSING', 'COMPLETED', 'CANCELLED']);
@@ -264,24 +264,6 @@ publicRouter.get('/:id', requireRole('pelanggan'), asyncHandler(async (req, res)
   res.json({ data: { ...data, deliveryLocation: parseGeoJson(deliveryGeoJson), items } });
 }));
 
-adminRouter.get('/', asyncHandler(async (req, res) => {
-  const [orders] = await pool.query(
-    `SELECT o.order_id AS id, o.order_date AS orderDate, o.order_status AS status,
-            o.total_amount AS totalAmount, c.customer_name AS customerName, c.phone,
-            CASE WHEN o.delivery_method = 'PICKUP' THEN 'Ambil di toko' ELSE c.address END AS address,
-            o.store_id AS storeId, o.delivery_method AS deliveryMethod, o.distance_km AS distanceKm,
-            o.delivery_fee AS deliveryFee, o.payment_method AS paymentMethod,
-            o.payment_proof AS paymentProof, o.payment_status AS paymentStatus,
-            ST_AsGeoJSON(o.delivery_location, 8) AS deliveryGeoJson
-     FROM orders o JOIN customers c ON c.customer_id = o.customer_id
-     ORDER BY o.order_date DESC LIMIT 200`
-  );
-  res.json({ data: await attachOrderItems(orders) });
-}));
-
-adminRouter.patch('/:id/status', updateOrderStatus(null));
-adminRouter.patch('/:id/payment-status', updatePaymentStatus(null));
-
 sellerRouter.get('/orders', asyncHandler(async (req, res) => {
   const storeId = await getSellerStoreId(req.user.sub);
   const [orders] = await pool.execute(
@@ -299,43 +281,24 @@ sellerRouter.get('/orders', asyncHandler(async (req, res) => {
   res.json({ data: await attachOrderItems(orders) });
 }));
 
-sellerRouter.patch('/orders/:id/status', updateOrderStatus(async (req) => getSellerStoreId(req.user.sub)));
-sellerRouter.patch('/orders/:id/payment-status', updatePaymentStatus(async (req) => getSellerStoreId(req.user.sub)));
+sellerRouter.patch('/orders/:id/status', updateOrderStatus());
+sellerRouter.patch('/orders/:id/payment-status', updatePaymentStatus());
 
-sellerRouter.get('/products', asyncHandler(async (req, res) => {
-  await getSellerStoreId(req.user.sub);
-  const [products] = await pool.query(
-    `SELECT p.product_id AS id, p.product_name AS name, p.image_url AS imageUrl, p.price, p.stock,
-            p.category_id AS categoryId, c.category_name AS categoryName
-     FROM products p JOIN categories c ON c.category_id = p.category_id
-     ORDER BY p.product_name`
-  );
-  res.json({ data: products });
-}));
-
-sellerRouter.patch('/products/:id/stock', asyncHandler(async (req, res) => {
-  await getSellerStoreId(req.user.sub);
-  const id = positiveId(req.params.id, 'productId');
-  const stock = nonNegativeNumber(req.body && req.body.stock, 'stock', { integer: true });
-  const [result] = await pool.execute('UPDATE products SET stock = ? WHERE product_id = ?', [stock, id]);
-  if (!result.affectedRows) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
-  res.json({ data: { id, stock } });
-}));
-
-function updateOrderStatus(getStoreIdForRequest) {
+function updateOrderStatus() {
   return asyncHandler(async (req, res) => {
   const id = positiveId(req.params.id, 'orderId');
   const status = req.body && req.body.status;
   if (!allowedStatuses.has(status)) throw new HttpError(400, 'Status pesanan tidak valid.', 'VALIDATION_ERROR');
-  const storeId = getStoreIdForRequest ? await getStoreIdForRequest(req) : null;
+  const storeId = await getSellerStoreId(req.user.sub);
   const connection = await pool.getConnection();
   let transactionStarted = false;
   try {
     await connection.beginTransaction();
     transactionStarted = true;
-    const [orders] = storeId === null
-      ? await connection.execute('SELECT order_status AS status FROM orders WHERE order_id = ? FOR UPDATE', [id])
-      : await connection.execute('SELECT order_status AS status FROM orders WHERE order_id = ? AND store_id = ? FOR UPDATE', [id, storeId]);
+    const [orders] = await connection.execute(
+      'SELECT order_status AS status FROM orders WHERE order_id = ? AND store_id = ? FOR UPDATE',
+      [id, storeId]
+    );
     if (!orders.length) throw new HttpError(404, 'Pesanan tidak ditemukan.', 'NOT_FOUND');
     const current = orders[0].status;
     const validTransition =
@@ -364,31 +327,24 @@ function updateOrderStatus(getStoreIdForRequest) {
   });
 }
 
-function updatePaymentStatus(getStoreIdForRequest) {
+function updatePaymentStatus() {
   return asyncHandler(async (req, res) => {
     const id = positiveId(req.params.id, 'orderId');
     if (!req.body || req.body.status !== 'PAID') {
       throw new HttpError(400, 'Status pembayaran yang didukung adalah PAID.', 'VALIDATION_ERROR');
     }
-    const storeId = getStoreIdForRequest ? await getStoreIdForRequest(req) : null;
+    const storeId = await getSellerStoreId(req.user.sub);
     const connection = await pool.getConnection();
     let transactionStarted = false;
     try {
       await connection.beginTransaction();
       transactionStarted = true;
-      const [orders] = storeId === null
-        ? await connection.execute(
-          `SELECT payment_method AS paymentMethod, payment_status AS paymentStatus,
-                  payment_proof AS paymentProof, order_status AS orderStatus
-           FROM orders WHERE order_id = ? FOR UPDATE`,
-          [id]
-        )
-        : await connection.execute(
-          `SELECT payment_method AS paymentMethod, payment_status AS paymentStatus,
-                  payment_proof AS paymentProof, order_status AS orderStatus
-           FROM orders WHERE order_id = ? AND store_id = ? FOR UPDATE`,
-          [id, storeId]
-        );
+      const [orders] = await connection.execute(
+        `SELECT payment_method AS paymentMethod, payment_status AS paymentStatus,
+                payment_proof AS paymentProof, order_status AS orderStatus
+         FROM orders WHERE order_id = ? AND store_id = ? FOR UPDATE`,
+        [id, storeId]
+      );
       if (!orders.length) throw new HttpError(404, 'Pesanan tidak ditemukan.', 'NOT_FOUND');
       const order = orders[0];
       if (order.paymentMethod !== 'TRANSFER_BANK' || order.paymentStatus !== 'WAITING_VERIFICATION'
@@ -409,17 +365,6 @@ function updatePaymentStatus(getStoreIdForRequest) {
       connection.release();
     }
   });
-}
-
-async function getSellerStoreId(userId) {
-  const [users] = await pool.execute(
-    `SELECT store_id AS storeId FROM users WHERE user_id = ? AND role = 'penjual'`,
-    [positiveId(userId, 'userId')]
-  );
-  if (!users.length || !users[0].storeId) {
-    throw new HttpError(403, 'Akun penjual belum ditautkan ke toko melalui store_id.', 'SELLER_STORE_MISSING');
-  }
-  return users[0].storeId;
 }
 
 async function attachOrderItems(orders) {
@@ -485,4 +430,4 @@ function normalizeItems(items) {
   return Array.from(quantities, ([productId, quantity]) => ({ productId, quantity }));
 }
 
-module.exports = { adminRouter, publicRouter, sellerRouter };
+module.exports = { publicRouter, sellerRouter };

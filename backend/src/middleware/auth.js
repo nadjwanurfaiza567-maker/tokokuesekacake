@@ -1,16 +1,5 @@
 const jwt = require('jsonwebtoken');
 
-function requireAdmin(req, res, next) {
-  const authError = authenticate(req);
-  if (authError) {
-    return res.status(401).json({ error: { code: 'UNAUTHORIZED', message: authError } });
-  }
-  if (req.user.role !== 'admin') {
-    return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'Akses khusus admin.' } });
-  }
-  return next();
-}
-
 function requireAuth(req, res, next) {
   const authError = authenticate(req);
   if (authError) {
@@ -40,7 +29,7 @@ function authenticate(req) {
   }
   try {
     const claims = jwt.verify(token, process.env.JWT_SECRET);
-    if (!claims || typeof claims !== 'object' || !['admin', 'penjual', 'pelanggan'].includes(claims.role)) {
+    if (!claims || typeof claims !== 'object' || !['penjual', 'pelanggan'].includes(claims.role)) {
       return 'Token tidak memiliki role yang valid.';
     }
     req.user = claims;
@@ -50,4 +39,4 @@ function authenticate(req) {
   }
 }
 
-module.exports = { requireAdmin, requireAuth, requireRole };
+module.exports = { requireAuth, requireRole };

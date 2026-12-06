@@ -61,7 +61,7 @@ export default function AuthPage({ mode }) {
         <Link to="/" className="inline-flex items-center gap-2 text-sm font-semibold text-cocoa/60 hover:text-rose"><ArrowLeft size={16} /> Kembali ke beranda</Link>
         <p className="mt-7 text-xs font-bold uppercase tracking-[.2em] text-rose">{isRegister ? 'Buat akun pelanggan' : 'Akun Seka Cake'}</p>
         <h2 className="mt-2 font-display text-3xl font-semibold text-cocoa">{isRegister ? 'Daftar akun' : 'Masuk ke akun'}</h2>
-        <p className="mt-2 text-sm leading-6 text-cocoa/60">{isRegister ? 'Pendaftaran publik membuat akun pelanggan. Akun admin dan penjual disediakan oleh pengelola.' : 'Gunakan username atau email dan password akunmu.'}</p>
+        <p className="mt-2 text-sm leading-6 text-cocoa/60">{isRegister ? 'Pendaftaran publik membuat akun pelanggan. Akun penjual disediakan oleh pengelola toko.' : 'Gunakan username atau email dan password akunmu.'}</p>
 
         {error && <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
 

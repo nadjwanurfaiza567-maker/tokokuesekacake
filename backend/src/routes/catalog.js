@@ -9,6 +9,7 @@ const {
   polygonWkt
 } = require('../utils/geo');
 const { coordinates, polygonCoordinates, positiveId } = require('../utils/validation');
+const { getSellerStoreId } = require('../utils/seller');
 const {
   createImageUploader,
   imagePublicPath,
@@ -17,7 +18,7 @@ const {
 } = require('../utils/uploads');
 
 const publicRouter = express.Router();
-const adminRouter = express.Router();
+const sellerRouter = express.Router();
 const uploadProductImage = createImageUploader('products');
 
 publicRouter.get('/categories', asyncHandler(async (req, res) => {
@@ -173,73 +174,112 @@ publicRouter.post('/zones/quote', asyncHandler(async (req, res) => {
   });
 }));
 
-adminRouter.get('/stores', asyncHandler(async (req, res) => {
-  const [rows] = await pool.query(
+sellerRouter.get('/store', asyncHandler(async (req, res) => {
+  const storeId = await getSellerStoreId(req.user.sub);
+  const [rows] = await pool.execute(
     `SELECT store_id AS id, store_name AS name, address, phone, opening_hours AS openingHours,
             ST_AsGeoJSON(location, 8) AS locationGeoJson
-     FROM stores ORDER BY store_name`
+     FROM stores WHERE store_id = ?`,
+    [storeId]
   );
-  res.json({ data: rows.map((row) => {
-    const { locationGeoJson, ...store } = row;
-    return { ...store, location: parseGeoJson(locationGeoJson) };
-  }) });
+  if (!rows.length) throw new HttpError(404, 'Toko penjual tidak ditemukan.', 'NOT_FOUND');
+  const { locationGeoJson, ...store } = rows[0];
+  res.json({ data: { ...store, location: parseGeoJson(locationGeoJson) } });
 }));
 
-adminRouter.post('/stores', asyncHandler(async (req, res) => {
-  const store = validateStore(req.body);
-  const [result] = await pool.execute(
-    `INSERT INTO stores (store_name, address, phone, opening_hours, location)
-     VALUES (?, ?, ?, ?, ST_GeomFromText(?, 4326, 'axis-order=long-lat'))`,
-    [store.name, store.address, store.phone, store.openingHours, pointWkt(store.location)]
-  );
-  res.status(201).json({ data: { id: result.insertId, ...store } });
-}));
-
-adminRouter.put('/stores/:id', asyncHandler(async (req, res) => {
-  const id = positiveId(req.params.id, 'storeId');
+sellerRouter.put('/store', asyncHandler(async (req, res) => {
+  const storeId = await getSellerStoreId(req.user.sub);
   const store = validateStore(req.body);
   const [result] = await pool.execute(
     `UPDATE stores SET store_name = ?, address = ?, phone = ?, opening_hours = ?,
      location = ST_GeomFromText(?, 4326, 'axis-order=long-lat') WHERE store_id = ?`,
-    [store.name, store.address, store.phone, store.openingHours, pointWkt(store.location), id]
+    [store.name, store.address, store.phone, store.openingHours, pointWkt(store.location), storeId]
   );
-  if (!result.affectedRows) await ensureStoreExists(id);
-  res.json({ data: { id, ...store } });
+  if (!result.affectedRows) await ensureStoreExists(storeId);
+  res.json({ data: { id: storeId, ...store } });
 }));
 
-adminRouter.delete('/stores/:id', asyncHandler(async (req, res) => {
-  const id = positiveId(req.params.id, 'storeId');
-  const [result] = await pool.execute('DELETE FROM stores WHERE store_id = ?', [id]);
-  if (!result.affectedRows) throw new HttpError(404, 'Toko tidak ditemukan.', 'NOT_FOUND');
-  res.status(204).end();
+sellerRouter.get('/reports/monthly', asyncHandler(async (req, res) => {
+  const storeId = await getSellerStoreId(req.user.sub);
+  const [months] = await pool.execute(
+    `SELECT period, orderYear AS year, orderMonth AS month, COUNT(*) AS transactionCount,
+            COALESCE(SUM(cakeSales), 0) AS cakeSales,
+            COALESCE(SUM(deliveryFee), 0) AS deliveryFee,
+            COALESCE(SUM(totalAmount), 0) AS totalRevenue
+     FROM (
+       SELECT DATE_FORMAT(o.order_date, '%Y-%m') AS period,
+              YEAR(o.order_date) AS orderYear, MONTH(o.order_date) AS orderMonth,
+              o.order_id AS orderId, o.order_date AS orderDate,
+              COALESCE(SUM(oi.quantity * oi.unit_price), 0) AS cakeSales,
+              COALESCE(o.delivery_fee, 0) AS deliveryFee, o.total_amount AS totalAmount
+       FROM orders o
+       LEFT JOIN order_items oi ON oi.order_id = o.order_id
+       WHERE o.store_id = ? AND o.order_status = 'COMPLETED'
+       GROUP BY o.order_id, o.order_date, o.delivery_fee, o.total_amount
+     ) completed_orders
+     GROUP BY period, orderYear, orderMonth
+     ORDER BY period DESC`,
+    [storeId]
+  );
+  const totals = months.reduce((total, entry) => ({
+    transactionCount: total.transactionCount + Number(entry.transactionCount || 0),
+    cakeSales: total.cakeSales + Number(entry.cakeSales || 0),
+    deliveryFee: total.deliveryFee + Number(entry.deliveryFee || 0),
+    totalRevenue: total.totalRevenue + Number(entry.totalRevenue || 0)
+  }), { transactionCount: 0, cakeSales: 0, deliveryFee: 0, totalRevenue: 0 });
+  res.json({ data: { months, totals } });
 }));
 
-adminRouter.get('/reports/summary', asyncHandler(async (req, res) => {
-  const [[summary]] = await pool.query(
-    `SELECT COUNT(*) AS orderCount,
-            COALESCE(SUM(CASE WHEN order_status = 'COMPLETED' THEN total_amount ELSE 0 END), 0) AS salesAmount,
-            SUM(CASE WHEN order_status = 'PENDING' THEN 1 ELSE 0 END) AS pendingCount,
-            SUM(CASE WHEN order_status = 'PROCESSING' THEN 1 ELSE 0 END) AS processingCount,
-            SUM(CASE WHEN order_status = 'COMPLETED' THEN 1 ELSE 0 END) AS completedCount,
-            SUM(CASE WHEN order_status = 'CANCELLED' THEN 1 ELSE 0 END) AS cancelledCount
-     FROM orders`
+sellerRouter.get('/reports/orders', asyncHandler(async (req, res) => {
+  const storeId = await getSellerStoreId(req.user.sub);
+  const month = req.query.month === undefined || req.query.month === '' ? null : String(req.query.month);
+  if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    throw new HttpError(400, 'Filter bulan harus menggunakan format YYYY-MM.', 'VALIDATION_ERROR');
+  }
+  const values = [storeId];
+  let dateFilter = '';
+  if (month) {
+    dateFilter = ` AND o.order_date >= STR_TO_DATE(CONCAT(?, '-01'), '%Y-%m-%d')
+                   AND o.order_date < DATE_ADD(STR_TO_DATE(CONCAT(?, '-01'), '%Y-%m-%d'), INTERVAL 1 MONTH)`;
+    values.push(month, month);
+  }
+  const [orders] = await pool.execute(
+    `SELECT o.order_id AS id, o.order_date AS orderDate, c.customer_name AS customerName,
+            o.delivery_method AS deliveryMethod, o.payment_method AS paymentMethod,
+            o.total_amount AS totalAmount
+     FROM orders o JOIN customers c ON c.customer_id = o.customer_id
+     WHERE o.store_id = ? AND o.order_status = 'COMPLETED'${dateFilter}
+     ORDER BY o.order_date DESC`,
+    values
   );
-  const [dailySales] = await pool.query(
-    `SELECT DATE(order_date) AS date, COUNT(*) AS orderCount,
-            COALESCE(SUM(CASE WHEN order_status = 'COMPLETED' THEN total_amount ELSE 0 END), 0) AS salesAmount
-     FROM orders
-     WHERE order_date >= CURRENT_DATE - INTERVAL 6 DAY
-     GROUP BY DATE(order_date) ORDER BY date`
+  if (!orders.length) return res.json({ data: [] });
+  const orderIds = orders.map((order) => order.id);
+  const [items] = await pool.query(
+    `SELECT oi.order_id AS orderId, p.product_name AS productName, oi.quantity
+     FROM order_items oi JOIN products p ON p.product_id = oi.product_id
+     WHERE oi.order_id IN (?) ORDER BY oi.order_id, p.product_name`,
+    [orderIds]
   );
-  res.json({ data: { summary, dailySales } });
+  const itemsByOrder = new Map();
+  for (const item of items) {
+    const list = itemsByOrder.get(item.orderId) || [];
+    list.push(item);
+    itemsByOrder.set(item.orderId, list);
+  }
+  res.json({ data: orders.map((order) => ({
+    ...order,
+    items: itemsByOrder.get(order.id) || []
+  })) });
 }));
 
-adminRouter.get('/categories', asyncHandler(async (req, res) => {
+sellerRouter.get('/categories', asyncHandler(async (req, res) => {
+  await getSellerStoreId(req.user.sub);
   const [rows] = await pool.query('SELECT category_id AS id, category_name AS name FROM categories ORDER BY category_name');
   res.json({ data: rows });
 }));
 
-adminRouter.get('/products', asyncHandler(async (req, res) => {
+sellerRouter.get('/products', asyncHandler(async (req, res) => {
+  await getSellerStoreId(req.user.sub);
   const [rows] = await pool.query(
     `SELECT p.product_id AS id, p.product_name AS name, p.description, p.image_url AS imageUrl, p.price, p.stock,
             p.category_id AS categoryId, c.category_name AS categoryName
@@ -249,13 +289,15 @@ adminRouter.get('/products', asyncHandler(async (req, res) => {
   res.json({ data: rows });
 }));
 
-adminRouter.post('/categories', asyncHandler(async (req, res) => {
+sellerRouter.post('/categories', asyncHandler(async (req, res) => {
+  await getSellerStoreId(req.user.sub);
   const name = text(req.body && req.body.name, 'Nama kategori', 100);
   const [result] = await pool.execute('INSERT INTO categories (category_name) VALUES (?)', [name]);
   res.status(201).json({ data: { id: result.insertId, name } });
 }));
 
-adminRouter.put('/categories/:id', asyncHandler(async (req, res) => {
+sellerRouter.put('/categories/:id', asyncHandler(async (req, res) => {
+  await getSellerStoreId(req.user.sub);
   const id = positiveId(req.params.id);
   const name = text(req.body && req.body.name, 'Nama kategori', 100);
   const [result] = await pool.execute('UPDATE categories SET category_name = ? WHERE category_id = ?', [name, id]);
@@ -263,7 +305,8 @@ adminRouter.put('/categories/:id', asyncHandler(async (req, res) => {
   res.json({ data: { id, name } });
 }));
 
-adminRouter.delete('/categories/:id', asyncHandler(async (req, res) => {
+sellerRouter.delete('/categories/:id', asyncHandler(async (req, res) => {
+  await getSellerStoreId(req.user.sub);
   const id = positiveId(req.params.id);
   const [category] = await pool.execute('SELECT category_id FROM categories WHERE category_id = ?', [id]);
   if (!category.length) throw new HttpError(404, 'Kategori tidak ditemukan.', 'NOT_FOUND');
@@ -276,7 +319,8 @@ adminRouter.delete('/categories/:id', asyncHandler(async (req, res) => {
   res.status(204).end();
 }));
 
-adminRouter.post('/products', asyncHandler(async (req, res) => {
+sellerRouter.post('/products', asyncHandler(async (req, res) => {
+  await getSellerStoreId(req.user.sub);
   const { name, description, imageUrl, categoryId, price, stock } = validateProduct(req.body);
   const [result] = await pool.execute(
     'INSERT INTO products (category_id, product_name, description, image_url, price, stock) VALUES (?, ?, ?, ?, ?, ?)',
@@ -285,7 +329,8 @@ adminRouter.post('/products', asyncHandler(async (req, res) => {
   res.status(201).json({ data: { id: result.insertId, name, description, imageUrl, categoryId, price, stock } });
 }));
 
-adminRouter.put('/products/:id', asyncHandler(async (req, res) => {
+sellerRouter.put('/products/:id', asyncHandler(async (req, res) => {
+  await getSellerStoreId(req.user.sub);
   const id = positiveId(req.params.id);
   const { name, description, imageUrl, categoryId, price, stock } = validateProduct(req.body);
   const [result] = await pool.execute(
@@ -300,10 +345,11 @@ adminRouter.put('/products/:id', asyncHandler(async (req, res) => {
   res.json({ data: { id, name, description, imageUrl, categoryId, price, stock } });
 }));
 
-adminRouter.post('/products/:id/image', uploadProductImage.single('file'), asyncHandler(async (req, res) => {
-  const id = positiveId(req.params.id, 'productId');
+sellerRouter.post('/products/:id/image', uploadProductImage.single('file'), asyncHandler(async (req, res) => {
   if (!req.file) throw new HttpError(400, 'Pilih file gambar produk terlebih dahulu.', 'FILE_REQUIRED');
   try {
+    await getSellerStoreId(req.user.sub);
+    const id = positiveId(req.params.id, 'productId');
     await validateImageFile(req.file);
     const [existing] = await pool.execute('SELECT product_id FROM products WHERE product_id = ?', [id]);
     if (!existing.length) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
@@ -316,7 +362,8 @@ adminRouter.post('/products/:id/image', uploadProductImage.single('file'), async
   }
 }));
 
-adminRouter.patch('/products/:id/stock', asyncHandler(async (req, res) => {
+sellerRouter.patch('/products/:id/stock', asyncHandler(async (req, res) => {
+  await getSellerStoreId(req.user.sub);
   const id = positiveId(req.params.id);
   const stock = wholeNumber(req.body && req.body.stock, 'Stok');
   const [result] = await pool.execute('UPDATE products SET stock = ? WHERE product_id = ?', [stock, id]);
@@ -324,16 +371,20 @@ adminRouter.patch('/products/:id/stock', asyncHandler(async (req, res) => {
   res.json({ data: { id, stock } });
 }));
 
-adminRouter.delete('/products/:id', asyncHandler(async (req, res) => {
+sellerRouter.delete('/products/:id', asyncHandler(async (req, res) => {
+  await getSellerStoreId(req.user.sub);
   const [result] = await pool.execute('DELETE FROM products WHERE product_id = ?', [positiveId(req.params.id)]);
   if (!result.affectedRows) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
   res.status(204).end();
 }));
 
-adminRouter.get('/zones', asyncHandler(async (req, res) => {
-  const [rows] = await pool.query(
+sellerRouter.get('/zones', asyncHandler(async (req, res) => {
+  const storeId = await getSellerStoreId(req.user.sub);
+  const [rows] = await pool.execute(
     `SELECT zone_id AS id, store_id AS storeId, zone_name AS name, delivery_fee AS deliveryFee,
-            ST_AsGeoJSON(area, 8) AS areaGeoJson FROM delivery_zones ORDER BY zone_name`
+            ST_AsGeoJSON(area, 8) AS areaGeoJson FROM delivery_zones
+     WHERE store_id = ? ORDER BY zone_name`,
+    [storeId]
   );
   res.json({ data: rows.map((row) => {
     const { areaGeoJson, ...zone } = row;
@@ -341,8 +392,9 @@ adminRouter.get('/zones', asyncHandler(async (req, res) => {
   }) });
 }));
 
-adminRouter.post('/zones', asyncHandler(async (req, res) => {
-  const { name, storeId, deliveryFee, area } = validateZone(req.body);
+sellerRouter.post('/zones', asyncHandler(async (req, res) => {
+  const storeId = await getSellerStoreId(req.user.sub);
+  const { name, deliveryFee, area } = validateZone(req.body, storeId);
   await ensureValidPolygon(area);
   const [result] = await pool.execute(
     `INSERT INTO delivery_zones (store_id, zone_name, area, delivery_fee)
@@ -352,25 +404,30 @@ adminRouter.post('/zones', asyncHandler(async (req, res) => {
   res.status(201).json({ data: { id: result.insertId, name, storeId, deliveryFee, area } });
 }));
 
-adminRouter.put('/zones/:id', asyncHandler(async (req, res) => {
+sellerRouter.put('/zones/:id', asyncHandler(async (req, res) => {
+  const storeId = await getSellerStoreId(req.user.sub);
   const id = positiveId(req.params.id);
-  const { name, storeId, deliveryFee, area } = validateZone(req.body);
+  const { name, deliveryFee, area } = validateZone(req.body, storeId);
   await ensureValidPolygon(area);
   const [result] = await pool.execute(
     `UPDATE delivery_zones
      SET store_id = ?, zone_name = ?, area = ST_GeomFromText(?, 4326, 'axis-order=long-lat'), delivery_fee = ?
-     WHERE zone_id = ?`,
-    [storeId, name, polygonWkt(area), deliveryFee, id]
+     WHERE zone_id = ? AND store_id = ?`,
+    [storeId, name, polygonWkt(area), deliveryFee, id, storeId]
   );
   if (!result.affectedRows) {
-    const [existing] = await pool.execute('SELECT zone_id FROM delivery_zones WHERE zone_id = ?', [id]);
+    const [existing] = await pool.execute('SELECT zone_id FROM delivery_zones WHERE zone_id = ? AND store_id = ?', [id, storeId]);
     if (!existing.length) throw new HttpError(404, 'Zona tidak ditemukan.', 'NOT_FOUND');
   }
   res.json({ data: { id, name, storeId, deliveryFee, area } });
 }));
 
-adminRouter.delete('/zones/:id', asyncHandler(async (req, res) => {
-  const [result] = await pool.execute('DELETE FROM delivery_zones WHERE zone_id = ?', [positiveId(req.params.id)]);
+sellerRouter.delete('/zones/:id', asyncHandler(async (req, res) => {
+  const storeId = await getSellerStoreId(req.user.sub);
+  const [result] = await pool.execute(
+    'DELETE FROM delivery_zones WHERE zone_id = ? AND store_id = ?',
+    [positiveId(req.params.id), storeId]
+  );
   if (!result.affectedRows) throw new HttpError(404, 'Zona tidak ditemukan.', 'NOT_FOUND');
   res.status(204).end();
 }));
@@ -439,9 +496,8 @@ function optionalImageUrl(value) {
   return imageUrl;
 }
 
-function validateZone(body) {
+function validateZone(body, storeId) {
   const name = text(body && body.name, 'Nama zona', 100);
-  const storeId = positiveId(body && body.storeId, 'storeId');
   const feeValue = body && body.deliveryFee;
   if (feeValue === null || feeValue === undefined || feeValue === '') {
     throw new HttpError(400, 'Ongkir wajib diisi.', 'VALIDATION_ERROR');
@@ -476,4 +532,4 @@ async function ensureProductExists(id) {
   if (!rows.length) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
 }
 
-module.exports = { adminRouter, publicRouter };
+module.exports = { publicRouter, sellerRouter };

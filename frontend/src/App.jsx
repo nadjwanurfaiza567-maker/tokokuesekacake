@@ -4,7 +4,6 @@ import { Link, NavLink, Route, Routes } from 'react-router-dom';
 import { useCart } from './context/CartContext';
 import { dashboardPath, useAuth } from './context/AuthContext';
 import RoleRoute from './components/RoleRoute';
-import AdminPage from './pages/AdminPage';
 import AuthPage from './pages/AuthPage';
 import CartPage from './pages/CartPage';
 import CatalogPage from './pages/CatalogPage';
@@ -26,14 +25,14 @@ function Header() {
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const accountLink = user
-    ? { to: dashboardPath(user.role), label: user.role === 'admin' ? 'Admin' : user.role === 'penjual' ? 'Ruang penjual' : 'Akun saya' }
+    ? { to: dashboardPath(user.role), label: user.role === 'penjual' ? 'Ruang penjual' : 'Akun saya' }
     : { to: '/login', label: 'Masuk' };
   return (
     <header className="sticky top-0 z-[1000] border-b border-cocoa/10 bg-cream/95 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-5 px-5 py-3.5 sm:px-8">
         <Link to="/" onClick={() => setOpen(false)} className="flex shrink-0 items-center gap-2.5">
           <img src="/logo-sekacake.svg" alt="Logo Seka Cake" className="h-10 w-10 rounded-full" />
-          <span><span className="block font-display text-xl font-bold leading-none text-cocoa">Seka Cake</span><span className="mt-1 block text-[9px] font-bold uppercase tracking-[.2em] text-cocoa/50">Toboali · Bangka Selatan</span></span>
+          <span><span className="block font-display text-xl font-bold leading-none text-cocoa">Seka Cake</span><span className="mt-1 block text-xs font-bold uppercase tracking-[.2em] text-cocoa/50">Toboali · Bangka Selatan</span></span>
         </Link>
         <nav className="hidden items-center gap-7 md:flex">
           {links.map((link) => <NavLink key={link.to} to={link.to} end={link.end} className={({ isActive }) => `text-sm font-semibold transition ${isActive ? 'text-rose' : 'text-cocoa/65 hover:text-rose'}`}>{link.label}</NavLink>)}
@@ -41,10 +40,10 @@ function Header() {
           {user && user.role === 'pelanggan' && <NavLink to="/pesanan-saya" className={({ isActive }) => `text-sm font-semibold transition ${isActive ? 'text-rose' : 'text-cocoa/65 hover:text-rose'}`}>Pesanan Saya</NavLink>}
           {!user && <Link to="/register" className="text-sm font-semibold text-cocoa/65 transition hover:text-rose">Daftar</Link>}
           {user && <button onClick={logout} className="text-sm font-semibold text-cocoa/65 transition hover:text-rose">Keluar</button>}
-          <Link to="/keranjang" className="relative inline-flex items-center gap-2 rounded-full bg-cocoa px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose"><ShoppingBag size={16} /> Keranjang{count > 0 && <span className="ml-1 rounded-full bg-white px-2 py-0.5 text-[11px] font-bold text-rose">{count}</span>}</Link>
+          <Link to="/keranjang" className="relative inline-flex items-center gap-2 rounded-full bg-cocoa px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose"><ShoppingBag size={16} /> Keranjang{count > 0 && <span className="ml-1 rounded-full bg-white px-2 py-0.5 text-xs font-bold text-rose">{count}</span>}</Link>
         </nav>
         <div className="flex items-center gap-2 md:hidden">
-          <Link aria-label={`Keranjang, ${count} item`} to="/keranjang" className="relative rounded-full border border-cocoa/10 p-2.5 text-cocoa"><ShoppingBag size={18} />{count > 0 && <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose px-1 text-[10px] font-bold text-white">{count}</span>}</Link>
+          <Link aria-label={`Keranjang, ${count} item`} to="/keranjang" className="relative rounded-full border border-cocoa/10 p-2.5 text-cocoa"><ShoppingBag size={18} />{count > 0 && <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose px-1 text-xs font-bold text-white">{count}</span>}</Link>
           <button aria-label={open ? 'Tutup menu' : 'Buka menu'} onClick={() => setOpen(!open)} className="rounded-full border border-cocoa/10 p-2.5 text-cocoa">{open ? <X size={18} /> : <Menu size={18} />}</button>
         </div>
       </div>
@@ -78,7 +77,6 @@ function App() {
           <Route path="/checkout" element={<RoleRoute roles={['pelanggan']}><CheckoutPage /></RoleRoute>} />
           <Route path="/login" element={<AuthPage mode="login" />} />
           <Route path="/register" element={<AuthPage mode="register" />} />
-          <Route path="/admin" element={<RoleRoute roles={['admin']}><AdminPage /></RoleRoute>} />
           <Route path="/penjual" element={<RoleRoute roles={['penjual']}><SellerDashboardPage /></RoleRoute>} />
           <Route path="/pelanggan" element={<RoleRoute roles={['pelanggan']}><RoleDashboardPage role="pelanggan" /></RoleRoute>} />
           <Route path="/pesanan-saya" element={<RoleRoute roles={['pelanggan']}><MyOrdersPage /></RoleRoute>} />

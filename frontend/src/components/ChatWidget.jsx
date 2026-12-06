@@ -11,7 +11,7 @@ export default function ChatWidget() {
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
-  const bottomRef = useRef(null);
+  const messagesContainerRef = useRef(null);
 
   useEffect(() => {
     api('/stores')
@@ -38,7 +38,9 @@ export default function ChatWidget() {
   }, [loadMessages, open, storeId]);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    if (open && messagesContainerRef.current) {
+      messagesContainerRef.current.scrollTop = messagesContainerRef.current.scrollHeight;
+    }
   }, [messages, open]);
 
   async function sendMessage(event) {
@@ -66,20 +68,19 @@ export default function ChatWidget() {
             <div><h2 className="font-semibold">Chat Penjual</h2><p className="text-xs text-white/65">Konsultasi langsung dengan Seka Cake</p></div>
             <button type="button" aria-label="Tutup chat" onClick={() => setOpen(false)} className="rounded-full p-2 hover:bg-white/10"><X size={18} /></button>
           </header>
-          <div aria-live="polite" className="flex-1 space-y-3 overflow-y-auto bg-[#fffaf4] p-4">
+          <div ref={messagesContainerRef} aria-live="polite" className="flex-1 space-y-3 overflow-y-auto bg-[#fffaf4] p-4">
             {!messages.length && !error && <p className="mt-8 text-center text-sm text-cocoa/55">Belum ada pesan. Silakan mulai percakapan dengan penjual.</p>}
             {messages.map((message) => {
               const own = message.senderRole === 'pelanggan';
               return <div key={message.id} className={`flex ${own ? 'justify-end' : 'justify-start'}`}>
                 <div className={`max-w-[85%] rounded-2xl px-3 py-2 ${own ? 'bg-rose text-white' : 'bg-white text-cocoa shadow-sm'}`}>
-                  <p className={`text-[10px] font-semibold ${own ? 'text-white/75' : 'text-rose'}`}>{own ? 'Anda' : message.senderName}</p>
+                  <p className={`text-xs font-semibold ${own ? 'text-white/75' : 'text-rose'}`}>{own ? 'Anda' : message.senderName}</p>
                   <p className="whitespace-pre-wrap break-words text-sm">{message.message}</p>
-                  <p className={`mt-1 text-right text-[9px] ${own ? 'text-white/65' : 'text-cocoa/40'}`}>{new Date(message.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</p>
+                  <p className={`mt-1 text-right text-xs ${own ? 'text-white/65' : 'text-cocoa/40'}`}>{new Date(message.createdAt).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</p>
                 </div>
               </div>;
             })}
             {error && <p role="alert" className="rounded-lg bg-red-50 p-2 text-xs text-red-700">{error}</p>}
-            <div ref={bottomRef} />
           </div>
           <form onSubmit={sendMessage} className="flex items-center gap-2 border-t border-cocoa/10 p-3">
             <input maxLength="2000" value={text} onChange={(event) => setText(event.target.value)} placeholder="Tulis pesan..." className="min-w-0 flex-1 rounded-full border border-cocoa/15 px-4 py-2.5 text-sm outline-none focus:border-rose" />

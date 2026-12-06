@@ -3,7 +3,7 @@ const path = require('node:path');
 const cors = require('cors');
 const helmet = require('helmet');
 const pool = require('./config/database');
-const { requireAdmin, requireRole, requireAuth } = require('./middleware/auth');
+const { requireRole, requireAuth } = require('./middleware/auth');
 const { errorHandler, notFound } = require('./middleware/error-handler');
 const { HttpError } = require('./utils/errors');
 const { uploadFoldersForStatic } = require('./utils/uploads');
@@ -47,7 +47,6 @@ app.use('/uploads/payments', requireAuth, asyncHandler(async (req, res, next) =>
      FROM orders o
      JOIN users u ON u.user_id = ?
      WHERE o.payment_proof = ? AND (
-       u.role = 'admin' OR
        (u.role = 'pelanggan' AND u.customer_id = o.customer_id) OR
        (u.role = 'penjual' AND u.store_id = o.store_id)
      )
@@ -78,9 +77,8 @@ app.use('/api/auth', authRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api', catalogRoutes.publicRouter);
 app.use('/api/orders', orderRoutes.publicRouter);
-app.use('/api/admin', requireAdmin, catalogRoutes.adminRouter);
-app.use('/api/admin/orders', requireAdmin, orderRoutes.adminRouter);
 app.use('/api/seller', requireRole('penjual'), orderRoutes.sellerRouter);
+app.use('/api/seller', requireRole('penjual'), catalogRoutes.sellerRouter);
 app.use(notFound);
 app.use(errorHandler);
 

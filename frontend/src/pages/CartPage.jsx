@@ -22,7 +22,7 @@ export default function CartPage() {
           <div className="space-y-3">
             {items.map((item) => (
               <article key={item.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-cocoa/10 bg-white p-4 shadow-sm sm:p-5">
-                <div className="flex min-w-56 flex-1 items-center gap-4"><div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-blush"><ProductImage src={item.imageUrl} alt={item.name} /></div><div><h2 className="font-display text-xl font-semibold text-cocoa">{item.name}</h2><p className="mt-1 text-sm text-cocoa/60">{formatRupiah(item.price)} per buah</p></div></div>
+                <div className="flex min-w-56 flex-1 items-center gap-4"><div className="h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-blush"><ProductImage src={item.imageUrl} alt={item.name} productName={item.name} /></div><div><h2 className="font-display text-xl font-semibold text-cocoa">{item.name}</h2><p className="mt-1 text-sm text-cocoa/60">{formatRupiah(item.price)} per buah</p></div></div>
                 <div className="flex items-center gap-3">
                   <button aria-label={`Kurangi ${item.name}`} onClick={() => setQuantity(item.id, item.quantity - 1)} className="rounded-full border border-cocoa/15 p-2 text-cocoa hover:border-rose"><Minus size={15} /></button>
                   <span className="min-w-6 text-center font-semibold text-cocoa">{item.quantity}</span>

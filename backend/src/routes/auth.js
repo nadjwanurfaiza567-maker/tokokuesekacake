@@ -36,7 +36,7 @@ router.post('/login', loginLimiter, asyncHandler(async (req, res) => {
     [identifier.trim(), identifier.trim()]
   );
   const user = users[0];
-  if (!user || !['admin', 'penjual', 'pelanggan'].includes(user.role) || !await verifyPassword(password, user.password)) {
+  if (!user || !['penjual', 'pelanggan'].includes(user.role) || !await verifyPassword(password, user.password)) {
     throw new HttpError(401, 'Username/email atau password salah.', 'INVALID_CREDENTIALS');
   }
 

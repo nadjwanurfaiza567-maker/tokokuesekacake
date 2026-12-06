@@ -108,7 +108,7 @@ export default function HomePage() {
             ].map(({ icon: Icon, title, text }, index) => (
               <article key={title} className="relative rounded-[1.4rem] border border-cocoa/5 bg-white p-6 shadow-sm">
                 <span className="flex h-12 w-12 items-center justify-center rounded-full bg-blush text-rose"><Icon size={21} /></span>
-                <p className="mt-5 text-[11px] font-bold uppercase tracking-widest text-rose">Langkah 0{index + 1}</p>
+                <p className="mt-5 text-xs font-bold uppercase tracking-widest text-rose">Langkah 0{index + 1}</p>
                 <h3 className="mt-2 font-display text-xl font-semibold text-cocoa">{title}</h3>
                 <p className="mt-2 text-sm leading-6 text-cocoa/60">{text}</p>
               </article>

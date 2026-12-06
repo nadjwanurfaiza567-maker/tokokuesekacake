@@ -28,7 +28,7 @@ export default function ProductDetailModal({ product, onClose, onAdd }) {
           <X size={19} />
         </button>
         <div className="h-64 bg-blush sm:h-80 md:h-full md:min-h-[440px]">
-          <ProductImage src={product.imageUrl} alt={product.name} />
+          <ProductImage src={product.imageUrl} alt={product.name} productName={product.name} />
         </div>
         <div className="flex flex-col p-6 sm:p-8">
           <p className="text-xs font-bold uppercase tracking-[.18em] text-rose">{product.categoryName || 'Seka pilihan'}</p>
