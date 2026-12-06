@@ -1,0 +1,32 @@
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { api, formatRupiah } from '../api/client';
+import PageIntro from '../components/PageIntro';
+
+export default function OrderPage() {
+  const { id } = useParams();
+  const [order, setOrder] = useState(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api(`/orders/${id}`).then(setOrder).catch((requestError) => setError(requestError.message));
+  }, [id]);
+
+  return (
+    <section className="mx-auto max-w-3xl px-5 py-14 sm:px-8 lg:py-20">
+      {error ? <div className="rounded-2xl bg-red-50 p-6 text-red-800">{error}</div> : !order ? <p className="py-12 text-center text-cocoa/60">Memuat pesanan...</p> : (
+        <>
+          <PageIntro eyebrow={`Pesanan #${order.id}`} title="Terima kasih sudah memesan." description="Status pesananmu akan diperbarui oleh tim Seka Cake." />
+          <div className="rounded-[1.5rem] border border-cocoa/10 bg-white p-6 shadow-soft sm:p-8">
+            <div className="flex items-center justify-between border-b border-cocoa/10 pb-4"><span className="text-sm text-cocoa/60">Status pesanan</span><strong className="rounded-full bg-blush px-4 py-2 text-sm text-rose">{order.status}</strong></div>
+            <p className="mt-4 text-sm leading-6 text-cocoa/65">{order.customerName} · {order.address}</p>
+            <div className="mt-6 space-y-3">
+              {order.items.map((item) => <div key={item.productId} className="flex justify-between gap-4 text-sm"><span className="text-cocoa/70">{item.productName} × {item.quantity}</span><span className="font-medium text-cocoa">{formatRupiah(item.unitPrice * item.quantity)}</span></div>)}
+            </div>
+            <div className="mt-5 flex justify-between border-t border-cocoa/10 pt-5 font-semibold text-cocoa"><span>Total pesanan</span><span>{formatRupiah(order.totalAmount)}</span></div>
+          </div>
+        </>
+      )}
+      <Link to="/" className="mt-7 inline-flex rounded-full border border-cocoa/15 px-5 py-3 text-sm font-semibold text-cocoa hover:border-rose">Kembali ke beranda</Link>
+    </section>
+  );
+}

@@ -1,0 +1,299 @@
+const express = require('express');
+const pool = require('../config/database');
+const { asyncHandler, HttpError } = require('../utils/errors');
+const { parseGeoJson, polygonWkt } = require('../utils/geo');
+const { coordinates, polygonCoordinates, positiveId } = require('../utils/validation');
+
+const publicRouter = express.Router();
+const adminRouter = express.Router();
+
+publicRouter.get('/categories', asyncHandler(async (req, res) => {
+  const [rows] = await pool.query('SELECT category_id AS id, category_name AS name FROM categories ORDER BY category_name');
+  res.json({ data: rows });
+}));
+
+publicRouter.get('/products', asyncHandler(async (req, res) => {
+  const conditions = [];
+  const values = [];
+  if (req.query.categoryId !== undefined) {
+    conditions.push('p.category_id = ?');
+    values.push(positiveId(req.query.categoryId, 'categoryId'));
+  }
+  if (req.query.q !== undefined) {
+    const query = String(req.query.q).trim().slice(0, 100);
+    conditions.push('(p.product_name LIKE ? OR p.description LIKE ?)');
+    values.push(`%${query}%`, `%${query}%`);
+  }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const [rows] = await pool.execute(
+    `SELECT p.product_id AS id, p.product_name AS name, p.description, p.price, p.stock,
+            p.category_id AS categoryId, c.category_name AS categoryName
+     FROM products p JOIN categories c ON c.category_id = p.category_id
+     ${where} ORDER BY p.product_name`,
+    values
+  );
+  res.json({ data: rows });
+}));
+
+publicRouter.get('/products/:id', asyncHandler(async (req, res) => {
+  const [rows] = await pool.execute(
+    `SELECT p.product_id AS id, p.product_name AS name, p.description, p.price, p.stock,
+            p.category_id AS categoryId, c.category_name AS categoryName
+     FROM products p JOIN categories c ON c.category_id = p.category_id WHERE p.product_id = ?`,
+    [positiveId(req.params.id)]
+  );
+  if (!rows.length) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
+  res.json({ data: rows[0] });
+}));
+
+publicRouter.get('/stores', asyncHandler(async (req, res) => {
+  const [rows] = await pool.query(
+    `SELECT store_id AS id, store_name AS name, address, phone, opening_hours AS openingHours,
+            ST_AsGeoJSON(location, 15, 8) AS locationGeoJson
+     FROM stores ORDER BY store_id`
+  );
+  res.json({ data: rows.map((row) => {
+    const { locationGeoJson, ...store } = row;
+    return { ...store, location: parseGeoJson(locationGeoJson) };
+  }) });
+}));
+
+publicRouter.get('/stores/:id', asyncHandler(async (req, res) => {
+  const [rows] = await pool.execute(
+    `SELECT store_id AS id, store_name AS name, address, phone, opening_hours AS openingHours,
+            ST_AsGeoJSON(location, 15, 8) AS locationGeoJson
+     FROM stores WHERE store_id = ?`,
+    [positiveId(req.params.id)]
+  );
+  if (!rows.length) throw new HttpError(404, 'Toko tidak ditemukan.', 'NOT_FOUND');
+  const { locationGeoJson, ...store } = rows[0];
+  res.json({ data: { ...store, location: parseGeoJson(locationGeoJson) } });
+}));
+
+publicRouter.get('/zones', asyncHandler(async (req, res) => {
+  const storeId = req.query.storeId === undefined ? null : positiveId(req.query.storeId, 'storeId');
+  const [rows] = storeId === null
+    ? await pool.query(
+      `SELECT zone_id AS id, store_id AS storeId, zone_name AS name, delivery_fee AS deliveryFee,
+              ST_AsGeoJSON(area, 15, 8) AS areaGeoJson FROM delivery_zones ORDER BY zone_name`
+    )
+    : await pool.execute(
+      `SELECT zone_id AS id, store_id AS storeId, zone_name AS name, delivery_fee AS deliveryFee,
+              ST_AsGeoJSON(area, 15, 8) AS areaGeoJson FROM delivery_zones WHERE store_id = ? ORDER BY zone_name`,
+      [storeId]
+    );
+  res.json({ data: rows.map((row) => {
+    const { areaGeoJson, ...zone } = row;
+    return { ...zone, area: parseGeoJson(areaGeoJson) };
+  }) });
+}));
+
+publicRouter.post('/zones/quote', asyncHandler(async (req, res) => {
+  const storeId = positiveId(req.body && req.body.storeId, 'storeId');
+  const point = coordinates(req.body && req.body.location);
+  const [stores] = await pool.execute('SELECT store_id FROM stores WHERE store_id = ?', [storeId]);
+  if (!stores.length) throw new HttpError(404, 'Toko tidak ditemukan.', 'NOT_FOUND');
+  const wkt = `POINT(${point.lng} ${point.lat})`;
+  const [rows] = await pool.execute(
+    `SELECT zone_id AS id, zone_name AS name, delivery_fee AS deliveryFee
+     FROM delivery_zones
+     WHERE store_id = ? AND ST_Contains(area, ST_GeomFromText(?, 4326, 'axis-order=long-lat'))
+     ORDER BY zone_id LIMIT 1`,
+    [storeId, wkt]
+  );
+  if (!rows.length) {
+    return res.status(200).json({ data: { eligible: false, zone: null, deliveryFee: null, message: 'Lokasi berada di luar zona pengantaran.' } });
+  }
+  res.json({ data: { eligible: true, zone: rows[0], deliveryFee: rows[0].deliveryFee } });
+}));
+
+adminRouter.get('/categories', asyncHandler(async (req, res) => {
+  const [rows] = await pool.query('SELECT category_id AS id, category_name AS name FROM categories ORDER BY category_name');
+  res.json({ data: rows });
+}));
+
+adminRouter.get('/products', asyncHandler(async (req, res) => {
+  const [rows] = await pool.query(
+    `SELECT p.product_id AS id, p.product_name AS name, p.description, p.price, p.stock,
+            p.category_id AS categoryId, c.category_name AS categoryName
+     FROM products p JOIN categories c ON c.category_id = p.category_id
+     ORDER BY p.product_name`
+  );
+  res.json({ data: rows });
+}));
+
+adminRouter.post('/categories', asyncHandler(async (req, res) => {
+  const name = text(req.body && req.body.name, 'Nama kategori', 100);
+  const [result] = await pool.execute('INSERT INTO categories (category_name) VALUES (?)', [name]);
+  res.status(201).json({ data: { id: result.insertId, name } });
+}));
+
+adminRouter.put('/categories/:id', asyncHandler(async (req, res) => {
+  const id = positiveId(req.params.id);
+  const name = text(req.body && req.body.name, 'Nama kategori', 100);
+  const [result] = await pool.execute('UPDATE categories SET category_name = ? WHERE category_id = ?', [name, id]);
+  if (!result.affectedRows) await ensureCategoryExists(id);
+  res.json({ data: { id, name } });
+}));
+
+adminRouter.delete('/categories/:id', asyncHandler(async (req, res) => {
+  const id = positiveId(req.params.id);
+  const [category] = await pool.execute('SELECT category_id FROM categories WHERE category_id = ?', [id]);
+  if (!category.length) throw new HttpError(404, 'Kategori tidak ditemukan.', 'NOT_FOUND');
+  const [products] = await pool.execute('SELECT COUNT(*) AS count FROM products WHERE category_id = ?', [id]);
+  if (products[0].count > 0) {
+    throw new HttpError(409, 'Pindahkan atau hapus produk dalam kategori ini sebelum menghapus kategori.', 'CATEGORY_IN_USE');
+  }
+  const [result] = await pool.execute('DELETE FROM categories WHERE category_id = ?', [id]);
+  if (!result.affectedRows) throw new HttpError(404, 'Kategori tidak ditemukan.', 'NOT_FOUND');
+  res.status(204).end();
+}));
+
+adminRouter.post('/products', asyncHandler(async (req, res) => {
+  const { name, description, categoryId, price, stock } = validateProduct(req.body);
+  const [result] = await pool.execute(
+    'INSERT INTO products (category_id, product_name, description, price, stock) VALUES (?, ?, ?, ?, ?)',
+    [categoryId, name, description, price, stock]
+  );
+  res.status(201).json({ data: { id: result.insertId, name, description, categoryId, price, stock } });
+}));
+
+adminRouter.put('/products/:id', asyncHandler(async (req, res) => {
+  const id = positiveId(req.params.id);
+  const { name, description, categoryId, price, stock } = validateProduct(req.body);
+  const [result] = await pool.execute(
+    `UPDATE products SET category_id = ?, product_name = ?, description = ?, price = ?, stock = ?
+     WHERE product_id = ?`,
+    [categoryId, name, description, price, stock, id]
+  );
+  if (!result.affectedRows) {
+    const [existing] = await pool.execute('SELECT product_id FROM products WHERE product_id = ?', [id]);
+    if (!existing.length) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
+  }
+  res.json({ data: { id, name, description, categoryId, price, stock } });
+}));
+
+adminRouter.patch('/products/:id/stock', asyncHandler(async (req, res) => {
+  const id = positiveId(req.params.id);
+  const stock = wholeNumber(req.body && req.body.stock, 'Stok');
+  const [result] = await pool.execute('UPDATE products SET stock = ? WHERE product_id = ?', [stock, id]);
+  if (!result.affectedRows) await ensureProductExists(id);
+  res.json({ data: { id, stock } });
+}));
+
+adminRouter.delete('/products/:id', asyncHandler(async (req, res) => {
+  const [result] = await pool.execute('DELETE FROM products WHERE product_id = ?', [positiveId(req.params.id)]);
+  if (!result.affectedRows) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
+  res.status(204).end();
+}));
+
+adminRouter.get('/zones', asyncHandler(async (req, res) => {
+  const [rows] = await pool.query(
+    `SELECT zone_id AS id, store_id AS storeId, zone_name AS name, delivery_fee AS deliveryFee,
+            ST_AsGeoJSON(area, 15, 8) AS areaGeoJson FROM delivery_zones ORDER BY zone_name`
+  );
+  res.json({ data: rows.map((row) => {
+    const { areaGeoJson, ...zone } = row;
+    return { ...zone, area: parseGeoJson(areaGeoJson) };
+  }) });
+}));
+
+adminRouter.post('/zones', asyncHandler(async (req, res) => {
+  const { name, storeId, deliveryFee, area } = validateZone(req.body);
+  await ensureValidPolygon(area);
+  const [result] = await pool.execute(
+    `INSERT INTO delivery_zones (store_id, zone_name, area, delivery_fee)
+     VALUES (?, ?, ST_GeomFromText(?, 4326, 'axis-order=long-lat'), ?)`,
+    [storeId, name, polygonWkt(area), deliveryFee]
+  );
+  res.status(201).json({ data: { id: result.insertId, name, storeId, deliveryFee, area } });
+}));
+
+adminRouter.put('/zones/:id', asyncHandler(async (req, res) => {
+  const id = positiveId(req.params.id);
+  const { name, storeId, deliveryFee, area } = validateZone(req.body);
+  await ensureValidPolygon(area);
+  const [result] = await pool.execute(
+    `UPDATE delivery_zones
+     SET store_id = ?, zone_name = ?, area = ST_GeomFromText(?, 4326, 'axis-order=long-lat'), delivery_fee = ?
+     WHERE zone_id = ?`,
+    [storeId, name, polygonWkt(area), deliveryFee, id]
+  );
+  if (!result.affectedRows) {
+    const [existing] = await pool.execute('SELECT zone_id FROM delivery_zones WHERE zone_id = ?', [id]);
+    if (!existing.length) throw new HttpError(404, 'Zona tidak ditemukan.', 'NOT_FOUND');
+  }
+  res.json({ data: { id, name, storeId, deliveryFee, area } });
+}));
+
+adminRouter.delete('/zones/:id', asyncHandler(async (req, res) => {
+  const [result] = await pool.execute('DELETE FROM delivery_zones WHERE zone_id = ?', [positiveId(req.params.id)]);
+  if (!result.affectedRows) throw new HttpError(404, 'Zona tidak ditemukan.', 'NOT_FOUND');
+  res.status(204).end();
+}));
+
+function text(value, field, maxLength) {
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > maxLength) {
+    throw new HttpError(400, `${field} wajib diisi (maksimal ${maxLength} karakter).`, 'VALIDATION_ERROR');
+  }
+  return value.trim();
+}
+
+function wholeNumber(value, field) {
+  if (value === null || value === undefined || value === '') {
+    throw new HttpError(400, `${field} wajib diisi.`, 'VALIDATION_ERROR');
+  }
+  const number = numericInput(value);
+  if (!Number.isSafeInteger(number) || number < 0) throw new HttpError(400, `${field} harus bilangan bulat nol atau lebih.`, 'VALIDATION_ERROR');
+  return number;
+}
+
+function validateProduct(body) {
+  const name = text(body && body.name, 'Nama produk', 150);
+  const description = body && body.description === undefined ? null : String(body.description).trim();
+  if (description && description.length > 65535) throw new HttpError(400, 'Deskripsi terlalu panjang.', 'VALIDATION_ERROR');
+  const categoryId = positiveId(body && body.categoryId, 'categoryId');
+  const price = numericInput(body && body.price);
+  if (!Number.isFinite(price) || price <= 0 || price > 99999999.99) throw new HttpError(400, 'Harga harus lebih dari nol dan sesuai batas database.', 'VALIDATION_ERROR');
+  const stock = wholeNumber(body && body.stock, 'Stok');
+  return { name, description, categoryId, price: Math.round(price * 100) / 100, stock };
+}
+
+function validateZone(body) {
+  const name = text(body && body.name, 'Nama zona', 100);
+  const storeId = positiveId(body && body.storeId, 'storeId');
+  const feeValue = body && body.deliveryFee;
+  if (feeValue === null || feeValue === undefined || feeValue === '') {
+    throw new HttpError(400, 'Ongkir wajib diisi.', 'VALIDATION_ERROR');
+  }
+  const deliveryFee = numericInput(feeValue);
+  if (!Number.isFinite(deliveryFee) || deliveryFee < 0 || deliveryFee > 99999999.99) throw new HttpError(400, 'Ongkir harus nol atau lebih dan sesuai batas database.', 'VALIDATION_ERROR');
+  const area = { type: 'Polygon', coordinates: polygonCoordinates(body && body.area) };
+  return { name, storeId, deliveryFee: Math.round(deliveryFee * 100) / 100, area };
+}
+
+function numericInput(value) {
+  if (typeof value === 'number') return value;
+  if (typeof value === 'string' && value.trim()) return Number(value);
+  return NaN;
+}
+
+async function ensureValidPolygon(area) {
+  const [rows] = await pool.execute(
+    `SELECT ST_IsValid(ST_GeomFromText(?, 4326, 'axis-order=long-lat')) AS isValid`,
+    [polygonWkt(area)]
+  );
+  if (!rows[0].isValid) throw new HttpError(400, 'Polygon tidak valid atau memiliki ring yang berpotongan.', 'INVALID_GEOMETRY');
+}
+
+async function ensureCategoryExists(id) {
+  const [rows] = await pool.execute('SELECT category_id FROM categories WHERE category_id = ?', [id]);
+  if (!rows.length) throw new HttpError(404, 'Kategori tidak ditemukan.', 'NOT_FOUND');
+}
+
+async function ensureProductExists(id) {
+  const [rows] = await pool.execute('SELECT product_id FROM products WHERE product_id = ?', [id]);
+  if (!rows.length) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
+}
+
+module.exports = { adminRouter, publicRouter };
