@@ -43,6 +43,20 @@ export async function uploadFile(path, file, { token, field = 'file' } = {}) {
   return payload ? payload.data : null;
 }
 
+export async function apiForm(path, form, { token, method = 'POST' } = {}) {
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const response = await fetch(`${API_URL}${path}`, { method, headers, body: form });
+  if (response.status === 204) return null;
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(payload && payload.error ? payload.error.message : 'Permintaan gagal. Coba lagi.');
+    error.status = response.status;
+    error.code = payload && payload.error ? payload.error.code : 'REQUEST_FAILED';
+    throw error;
+  }
+  return payload ? payload.data : null;
+}
+
 export async function loadPrivateImage(path, token) {
   const imageUrl = path.startsWith('/uploads/') ? `${API_ORIGIN}${path}` : `${API_URL}${path}`;
   const response = await fetch(imageUrl, {
@@ -60,7 +74,7 @@ export function assetUrl(value) {
   const image = value.trim();
   if (/\.svg(?:[?#]|$)/i.test(image)) return null;
   if (image.startsWith('blob:') || /^data:image\/(?:jpeg|png|webp);/i.test(image)) return image;
-  if (image.startsWith('/uploads/products/')) return `${API_ORIGIN}${image}`;
+  if (image.startsWith('/uploads/')) return `${API_ORIGIN}${image}`;
   try {
     const url = new URL(image, API_ORIGIN);
     return ['http:', 'https:'].includes(url.protocol) ? url.href : null;

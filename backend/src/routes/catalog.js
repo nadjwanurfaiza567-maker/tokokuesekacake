@@ -319,30 +319,50 @@ sellerRouter.delete('/categories/:id', asyncHandler(async (req, res) => {
   res.status(204).end();
 }));
 
-sellerRouter.post('/products', asyncHandler(async (req, res) => {
-  await getSellerStoreId(req.user.sub);
-  const { name, description, imageUrl, categoryId, price, stock } = validateProduct(req.body);
-  const [result] = await pool.execute(
-    'INSERT INTO products (category_id, product_name, description, image_url, price, stock) VALUES (?, ?, ?, ?, ?, ?)',
-    [categoryId, name, description, imageUrl, price, stock]
-  );
-  res.status(201).json({ data: { id: result.insertId, name, description, imageUrl, categoryId, price, stock } });
+sellerRouter.post('/products', uploadProductImage.single('image'), asyncHandler(async (req, res) => {
+  let uploadCommitted = false;
+  try {
+    await getSellerStoreId(req.user.sub);
+    await validateImageFile(req.file);
+    const imageUrl = req.file ? imagePublicPath('products', req.file) : req.body.imageUrl;
+    const product = validateProduct({ ...req.body, imageUrl });
+    const [result] = await pool.execute(
+      'INSERT INTO products (category_id, product_name, description, image_url, price, stock) VALUES (?, ?, ?, ?, ?, ?)',
+      [product.categoryId, product.name, product.description, product.imageUrl, product.price, product.stock]
+    );
+    uploadCommitted = true;
+    res.status(201).json({ data: await getProductRecord(result.insertId) });
+  } catch (error) {
+    if (req.file && !uploadCommitted) await removeUpload(req.file.path).catch((cleanupError) => console.error(cleanupError));
+    throw error;
+  }
 }));
 
-sellerRouter.put('/products/:id', asyncHandler(async (req, res) => {
-  await getSellerStoreId(req.user.sub);
-  const id = positiveId(req.params.id);
-  const { name, description, imageUrl, categoryId, price, stock } = validateProduct(req.body);
-  const [result] = await pool.execute(
-    `UPDATE products SET category_id = ?, product_name = ?, description = ?, image_url = ?, price = ?, stock = ?
-     WHERE product_id = ?`,
-    [categoryId, name, description, imageUrl, price, stock, id]
-  );
-  if (!result.affectedRows) {
-    const [existing] = await pool.execute('SELECT product_id FROM products WHERE product_id = ?', [id]);
-    if (!existing.length) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
+sellerRouter.put('/products/:id', uploadProductImage.single('image'), asyncHandler(async (req, res) => {
+  let uploadCommitted = false;
+  try {
+    await getSellerStoreId(req.user.sub);
+    const id = positiveId(req.params.id);
+    const [existingRows] = await pool.execute('SELECT image_url AS imageUrl FROM products WHERE product_id = ?', [id]);
+    if (!existingRows.length) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
+    await validateImageFile(req.file);
+
+    const submittedImageUrl = typeof req.body.imageUrl === 'string' ? req.body.imageUrl.trim() : '';
+    const imageUrl = req.file
+      ? imagePublicPath('products', req.file)
+      : submittedImageUrl || existingRows[0].imageUrl;
+    const product = validateProduct({ ...req.body, imageUrl });
+    await pool.execute(
+      `UPDATE products SET category_id = ?, product_name = ?, description = ?, image_url = ?, price = ?, stock = ?
+       WHERE product_id = ?`,
+      [product.categoryId, product.name, product.description, product.imageUrl, product.price, product.stock, id]
+    );
+    uploadCommitted = true;
+    res.json({ data: await getProductRecord(id) });
+  } catch (error) {
+    if (req.file && !uploadCommitted) await removeUpload(req.file.path).catch((cleanupError) => console.error(cleanupError));
+    throw error;
   }
-  res.json({ data: { id, name, description, imageUrl, categoryId, price, stock } });
 }));
 
 sellerRouter.post('/products/:id/image', uploadProductImage.single('file'), asyncHandler(async (req, res) => {
@@ -533,6 +553,18 @@ async function ensureCategoryExists(id) {
 async function ensureProductExists(id) {
   const [rows] = await pool.execute('SELECT product_id FROM products WHERE product_id = ?', [id]);
   if (!rows.length) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
+}
+
+async function getProductRecord(id) {
+  const [rows] = await pool.execute(
+    `SELECT p.product_id AS id, p.product_name AS name, p.description, p.image_url AS imageUrl,
+            p.price, p.stock, p.category_id AS categoryId, c.category_name AS categoryName
+     FROM products p JOIN categories c ON c.category_id = p.category_id
+     WHERE p.product_id = ?`,
+    [id]
+  );
+  if (!rows.length) throw new HttpError(404, 'Produk tidak ditemukan.', 'NOT_FOUND');
+  return rows[0];
 }
 
 module.exports = { publicRouter, sellerRouter };

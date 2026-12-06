@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ImagePlus, Plus, Save, Trash2 } from 'lucide-react';
-import { api, formatRupiah, uploadFile } from '../api/client';
+import { api, apiForm, formatRupiah } from '../api/client';
 import MapView from '../components/MapView';
 import ProductImage from '../components/ProductImage';
 
@@ -30,7 +30,7 @@ export default function SellerManagementPage({ token }) {
   const loadData = useCallback(async () => {
     const [categoryData, productData, storeData, zoneData] = await Promise.all([
       api('/seller/categories', { token }),
-      api('/seller/products', { token }),
+      api('/seller/products', { token, cache: 'no-store' }),
       api('/seller/store', { token }),
       api('/seller/zones', { token })
     ]);
@@ -105,19 +105,20 @@ export default function SellerManagementPage({ token }) {
     setBusy(true);
     setError('');
     setMessage('');
-    const body = {
-      ...productForm,
-      imageUrl: productForm.imageUrl.trim() || null,
-      categoryId: Number(productForm.categoryId),
-      price: Number(productForm.price),
-      stock: Number(productForm.stock)
-    };
+    const form = new FormData();
+    form.append('name', productForm.name);
+    form.append('description', productForm.description);
+    form.append('categoryId', String(Number(productForm.categoryId)));
+    form.append('price', String(Number(productForm.price)));
+    form.append('stock', String(Number(productForm.stock)));
+    if (productForm.imageUrl.trim()) form.append('imageUrl', productForm.imageUrl.trim());
+    if (productImage) form.append('image', productImage);
     try {
-      const saved = await api(
+      await apiForm(
         editingProduct ? `/seller/products/${editingProduct}` : '/seller/products',
-        { method: editingProduct ? 'PUT' : 'POST', token, body }
+        form,
+        { method: editingProduct ? 'PUT' : 'POST', token }
       );
-      if (productImage) await uploadFile(`/seller/products/${saved.id}/image`, productImage, { token });
       await loadData();
       setProductForm(emptyProduct);
       setProductImage(null);
