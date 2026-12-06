@@ -12,7 +12,7 @@ export default function ProductCard({ product, onClick }) {
       className="block w-full overflow-hidden rounded-[1.4rem] border border-cocoa/5 bg-white text-left shadow-soft transition duration-300 hover:-translate-y-1 focus:outline-none focus:ring-2 focus:ring-rose"
     >
       <div className="relative h-52 overflow-hidden bg-blush">
-        <ProductImage src={product.imageUrl} alt={product.name} productName={product.name} />
+        <ProductImage src={product.imageUrl} alt={product.name} />
         <div className="absolute left-5 top-5 rounded-full bg-white/80 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-cocoa/70">
           {product.categoryName || 'Seka pilihan'}
         </div>

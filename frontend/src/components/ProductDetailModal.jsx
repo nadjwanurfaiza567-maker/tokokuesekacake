@@ -3,7 +3,7 @@ import { Minus, Plus, ShoppingBag, X } from 'lucide-react';
 import { formatRupiah } from '../api/client';
 import ProductImage from './ProductImage';
 
-export default function ProductDetailModal({ product, onClose, onAdd }) {
+export default function ProductDetailModal({ product, onClose, onAdd, canAddToCart = true }) {
   const [quantity, setQuantity] = useState(1);
   const stock = Number(product.stock);
 
@@ -28,7 +28,7 @@ export default function ProductDetailModal({ product, onClose, onAdd }) {
           <X size={19} />
         </button>
         <div className="h-64 bg-blush sm:h-80 md:h-full md:min-h-[440px]">
-          <ProductImage src={product.imageUrl} alt={product.name} productName={product.name} />
+          <ProductImage src={product.imageUrl} alt={product.name} />
         </div>
         <div className="flex flex-col p-6 sm:p-8">
           <p className="text-xs font-bold uppercase tracking-[.18em] text-rose">{product.categoryName || 'Seka pilihan'}</p>
@@ -41,7 +41,7 @@ export default function ProductDetailModal({ product, onClose, onAdd }) {
             <h3 className="text-sm font-bold text-cocoa">Tentang produk</h3>
             <p className="mt-2 whitespace-pre-line text-sm leading-6 text-cocoa/70">{product.description || 'Dibuat segar dengan bahan pilihan oleh Seka Cake.'}</p>
           </div>
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
+          {canAddToCart && <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3 rounded-full border border-cocoa/15 p-1.5">
               <button type="button" aria-label="Kurangi jumlah" onClick={() => setQuantity((current) => Math.max(1, current - 1))} disabled={quantity <= 1} className="rounded-full p-2 text-cocoa hover:bg-blush disabled:opacity-40"><Minus size={16} /></button>
               <span aria-live="polite" className="min-w-6 text-center font-semibold text-cocoa">{quantity}</span>
@@ -50,7 +50,7 @@ export default function ProductDetailModal({ product, onClose, onAdd }) {
             <button type="button" onClick={() => { onAdd(product, quantity); onClose(); }} disabled={stock < 1} className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-rose px-5 py-3 font-semibold text-white hover:bg-cocoa disabled:cursor-not-allowed disabled:opacity-50">
               <ShoppingBag size={17} /> {stock < 1 ? 'Stok habis' : 'Tambah ke Keranjang'}
             </button>
-          </div>
+          </div>}
         </div>
       </article>
     </div>

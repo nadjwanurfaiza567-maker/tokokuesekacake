@@ -58,9 +58,9 @@ export async function loadPrivateImage(path, token) {
 export function assetUrl(value) {
   if (typeof value !== 'string' || !value.trim()) return null;
   const image = value.trim();
+  if (/\.svg(?:[?#]|$)/i.test(image)) return null;
   if (image.startsWith('blob:') || /^data:image\/(?:jpeg|png|webp);/i.test(image)) return image;
   if (image.startsWith('/uploads/products/')) return `${API_ORIGIN}${image}`;
-  if (image.startsWith('/products/')) return image;
   try {
     const url = new URL(image, API_ORIGIN);
     return ['http:', 'https:'].includes(url.protocol) ? url.href : null;

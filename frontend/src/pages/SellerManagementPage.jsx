@@ -260,7 +260,7 @@ export default function SellerManagementPage({ token }) {
           <label className="field-label">URL foto produk (opsional)<input maxLength="255" value={productForm.imageUrl} onChange={(event) => setProductForm({ ...productForm, imageUrl: event.target.value })} placeholder="https://..." className="field-input" /></label>
           <label className="field-label">Upload foto JPG/PNG/WEBP<input type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => setProductImage(event.target.files?.[0] || null)} className="field-input text-sm" /></label>
           <label className="field-label sm:col-span-2 xl:col-span-3">Deskripsi<textarea maxLength="5000" value={productForm.description} onChange={(event) => setProductForm({ ...productForm, description: event.target.value })} rows="3" className="field-input" /></label>
-          {(productPreview || productForm.imageUrl) && <div className="h-32 w-40 overflow-hidden rounded-xl bg-blush"><ProductImage src={productPreview || productForm.imageUrl} alt={productForm.name || 'Pratinjau produk'} productName={productForm.name} /></div>}
+          {(productPreview || productForm.imageUrl) && <div className="h-32 w-40 overflow-hidden rounded-xl bg-blush"><ProductImage src={productPreview || productForm.imageUrl} alt={productForm.name || 'Pratinjau produk'} /></div>}
           <div className="flex flex-wrap items-end gap-2 sm:col-span-2 xl:col-span-3">
             <button disabled={busy || !categories.length} className="inline-flex items-center gap-2 rounded-full bg-rose px-5 py-3 text-sm font-semibold text-white disabled:opacity-50"><Plus size={16} /> {editingProduct ? 'Simpan perubahan' : 'Simpan produk'}</button>
             {editingProduct && <button type="button" onClick={() => { setEditingProduct(null); setProductForm(emptyProduct); setProductImage(null); }} className="rounded-full border border-cocoa/15 px-4 py-3 text-sm">Batal</button>}
@@ -269,7 +269,7 @@ export default function SellerManagementPage({ token }) {
         <div className="mt-6 grid gap-3 md:grid-cols-2">
           {products.map((product) => <article key={product.id} className="rounded-xl bg-cream p-4">
             <div className="flex items-center gap-3">
-              <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-blush"><ProductImage src={product.imageUrl} alt={product.name} productName={product.name} /></div>
+              <div className="h-16 w-16 shrink-0 overflow-hidden rounded-lg bg-blush"><ProductImage src={product.imageUrl} alt={product.name} /></div>
               <div className="min-w-0 flex-1"><p className="truncate font-semibold text-cocoa">{product.name}</p><p className="mt-1 text-sm text-cocoa/55">{product.categoryName} · {formatRupiah(product.price)}</p><p className={`mt-1 text-sm font-semibold ${Number(product.stock) <= 5 ? 'text-amber-800' : 'text-green-800'}`}>{product.stock} stok{Number(product.stock) <= 5 ? ' · menipis' : ''}</p></div>
               <div className="flex gap-3"><button type="button" onClick={() => editProduct(product)} className="text-sm font-semibold text-rose">Ubah</button><button type="button" onClick={() => window.confirm(`Hapus produk "${product.name}"?`) && runAction(() => api(`/seller/products/${product.id}`, { method: 'DELETE', token }), 'Produk dihapus.')} aria-label={`Hapus ${product.name}`} className="text-cocoa/45 hover:text-red-600"><Trash2 size={17} /></button></div>
             </div>

@@ -143,7 +143,7 @@ export default function SellerDashboardPage() {
                 <div className="my-5"><OrderProgress status={order.status} /></div>
                 <div className="space-y-2 border-t border-cocoa/10 pt-3">
                   {order.items.map((item) => <div key={item.productId} className="flex items-center justify-between gap-3 text-sm">
-                    <div className="flex items-center gap-3"><div className="h-12 w-12 overflow-hidden rounded-lg bg-white"><ProductImage src={item.imageUrl} alt={item.productName} productName={item.productName} /></div><span className="text-cocoa/70">{item.productName} × {item.quantity}</span></div>
+                    <div className="flex items-center gap-3"><div className="h-12 w-12 overflow-hidden rounded-lg bg-white"><ProductImage src={item.imageUrl} alt={item.productName} /></div><span className="text-cocoa/70">{item.productName} × {item.quantity}</span></div>
                     <span className="text-cocoa">{formatRupiah(item.unitPrice * item.quantity)}</span>
                   </div>)}
                 </div>

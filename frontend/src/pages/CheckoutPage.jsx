@@ -276,7 +276,7 @@ export default function CheckoutPage() {
           <h2 className="font-display text-2xl font-semibold text-cocoa">Pesananmu</h2>
           <div className="mt-5 space-y-4">
             {items.map((item) => <div key={item.id} className="flex items-center justify-between gap-4 text-sm">
-              <div className="flex min-w-0 items-center gap-3"><div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-white"><ProductImage src={item.imageUrl} alt={item.name} productName={item.name} /></div><span className="min-w-0 text-cocoa/70">{item.name} <strong className="text-cocoa">× {item.quantity}</strong></span></div>
+              <div className="flex min-w-0 items-center gap-3"><div className="h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-white"><ProductImage src={item.imageUrl} alt={item.name} /></div><span className="min-w-0 text-cocoa/70">{item.name} <strong className="text-cocoa">× {item.quantity}</strong></span></div>
               <span className="shrink-0 font-medium text-cocoa">{formatRupiah(item.price * item.quantity)}</span>
             </div>)}
           </div>

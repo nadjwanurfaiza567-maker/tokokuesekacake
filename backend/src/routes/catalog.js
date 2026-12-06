@@ -483,6 +483,9 @@ function validateProduct(body) {
 function optionalImageUrl(value) {
   const imageUrl = optionalText(value, 'URL gambar', 255);
   if (!imageUrl) return null;
+  if (/\.svg(?:[?#]|$)/i.test(imageUrl)) {
+    throw new HttpError(400, 'Gunakan foto produk JPG, PNG, atau WEBP, bukan ilustrasi SVG.', 'VALIDATION_ERROR');
+  }
   if (/^\/uploads\/products\/[A-Za-z0-9._-]+$/.test(imageUrl)) return imageUrl;
   let parsed;
   try {

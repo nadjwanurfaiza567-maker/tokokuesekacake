@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { Search } from 'lucide-react';
 import { api } from '../api/client';
 import { useCart } from '../context/CartContext';
+import { useAuth } from '../context/AuthContext';
 import PageIntro from '../components/PageIntro';
 import ProductDetailModal from '../components/ProductDetailModal';
 import ProductCard from '../components/ProductCard';
 
 export default function CatalogPage() {
   const { addItem } = useCart();
+  const { user } = useAuth();
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
   const [categoryId, setCategoryId] = useState('');
@@ -47,7 +49,7 @@ export default function CatalogPage() {
       {loading ? <p className="py-16 text-center text-cocoa/60">Memuat katalog...</p> : products.length ? (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">{products.map((product) => <ProductCard key={product.id} product={product} onClick={setSelectedProduct} />)}</div>
       ) : <div className="rounded-2xl border border-dashed border-cocoa/20 py-16 text-center text-cocoa/60">Belum ada produk yang cocok. Coba kategori lain, ya.</div>}
-      {selectedProduct && <ProductDetailModal key={selectedProduct.id} product={selectedProduct} onClose={() => setSelectedProduct(null)} onAdd={addItem} />}
+      {selectedProduct && <ProductDetailModal key={selectedProduct.id} product={selectedProduct} onClose={() => setSelectedProduct(null)} onAdd={addItem} canAddToCart={!user || user.role === 'pelanggan'} />}
     </section>
   );
 }

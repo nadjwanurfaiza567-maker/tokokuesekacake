@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ChevronDown, Menu, ShoppingBag, X } from 'lucide-react';
-import { Link, NavLink, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, NavLink, Route, Routes } from 'react-router-dom';
 import { useCart } from './context/CartContext';
 import { dashboardPath, useAuth } from './context/AuthContext';
 import RoleRoute from './components/RoleRoute';
@@ -24,9 +24,17 @@ function Header() {
   const { count } = useCart();
   const { user, logout } = useAuth();
   const [open, setOpen] = useState(false);
+  const canShop = !user || user.role === 'pelanggan';
   const accountLink = user
     ? { to: dashboardPath(user.role), label: user.role === 'penjual' ? 'Ruang penjual' : 'Akun saya' }
     : { to: '/login', label: 'Masuk' };
+  const mobileLinks = [
+    ...links,
+    accountLink,
+    ...(user && user.role === 'pelanggan' ? [{ to: '/pesanan-saya', label: 'Pesanan Saya' }] : []),
+    ...(!user ? [{ to: '/register', label: 'Daftar' }] : []),
+    ...(canShop ? [{ to: '/keranjang', label: 'Keranjang' }] : [])
+  ];
   return (
     <header className="sticky top-0 z-[1000] border-b border-cocoa/10 bg-cream/95 backdrop-blur-md">
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-5 px-5 py-3.5 sm:px-8">
@@ -40,14 +48,14 @@ function Header() {
           {user && user.role === 'pelanggan' && <NavLink to="/pesanan-saya" className={({ isActive }) => `text-sm font-semibold transition ${isActive ? 'text-rose' : 'text-cocoa/65 hover:text-rose'}`}>Pesanan Saya</NavLink>}
           {!user && <Link to="/register" className="text-sm font-semibold text-cocoa/65 transition hover:text-rose">Daftar</Link>}
           {user && <button onClick={logout} className="text-sm font-semibold text-cocoa/65 transition hover:text-rose">Keluar</button>}
-          <Link to="/keranjang" className="relative inline-flex items-center gap-2 rounded-full bg-cocoa px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose"><ShoppingBag size={16} /> Keranjang{count > 0 && <span className="ml-1 rounded-full bg-white px-2 py-0.5 text-xs font-bold text-rose">{count}</span>}</Link>
+          {canShop && <Link to="/keranjang" className="relative inline-flex items-center gap-2 rounded-full bg-cocoa px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose"><ShoppingBag size={16} /> Keranjang{count > 0 && <span className="ml-1 rounded-full bg-white px-2 py-0.5 text-xs font-bold text-rose">{count}</span>}</Link>}
         </nav>
         <div className="flex items-center gap-2 md:hidden">
-          <Link aria-label={`Keranjang, ${count} item`} to="/keranjang" className="relative rounded-full border border-cocoa/10 p-2.5 text-cocoa"><ShoppingBag size={18} />{count > 0 && <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose px-1 text-xs font-bold text-white">{count}</span>}</Link>
+          {canShop && <Link aria-label={`Keranjang, ${count} item`} to="/keranjang" className="relative rounded-full border border-cocoa/10 p-2.5 text-cocoa"><ShoppingBag size={18} />{count > 0 && <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose px-1 text-xs font-bold text-white">{count}</span>}</Link>}
           <button aria-label={open ? 'Tutup menu' : 'Buka menu'} onClick={() => setOpen(!open)} className="rounded-full border border-cocoa/10 p-2.5 text-cocoa">{open ? <X size={18} /> : <Menu size={18} />}</button>
         </div>
       </div>
-      {open && <nav className="border-t border-cocoa/10 bg-cream px-5 py-3 md:hidden">{[...links, accountLink, ...(user && user.role === 'pelanggan' ? [{ to: '/pesanan-saya', label: 'Pesanan Saya' }] : []), ...(!user ? [{ to: '/register', label: 'Daftar' }] : []), { to: '/keranjang', label: 'Keranjang' }].map((link) => <NavLink key={link.to} to={link.to} end={link.end} onClick={() => setOpen(false)} className={({ isActive }) => `flex items-center justify-between border-b border-cocoa/5 py-3 text-sm font-semibold ${isActive ? 'text-rose' : 'text-cocoa/70'}`}>{link.label}<ChevronDown size={14} className="-rotate-90" /></NavLink>)}{user && <button onClick={() => { logout(); setOpen(false); }} className="w-full border-b border-cocoa/5 py-3 text-left text-sm font-semibold text-cocoa/70">Keluar</button>}</nav>}
+      {open && <nav className="border-t border-cocoa/10 bg-cream px-5 py-3 md:hidden">{mobileLinks.map((link) => <NavLink key={link.to} to={link.to} end={link.end} onClick={() => setOpen(false)} className={({ isActive }) => `flex items-center justify-between border-b border-cocoa/5 py-3 text-sm font-semibold ${isActive ? 'text-rose' : 'text-cocoa/70'}`}>{link.label}<ChevronDown size={14} className="-rotate-90" /></NavLink>)}{user && <button onClick={() => { logout(); setOpen(false); }} className="w-full border-b border-cocoa/5 py-3 text-left text-sm font-semibold text-cocoa/70">Keluar</button>}</nav>}
     </header>
   );
 }
@@ -63,6 +71,13 @@ function Footer() {
   );
 }
 
+function CartAccessRoute() {
+  const { loading, user } = useAuth();
+  if (loading) return <div className="mx-auto max-w-3xl px-5 py-20 text-center text-cocoa/60">Memeriksa sesi...</div>;
+  if (user && user.role === 'penjual') return <Navigate to="/penjual" replace />;
+  return <CartPage />;
+}
+
 function App() {
   const { sessionError, user } = useAuth();
   return (
@@ -73,7 +88,7 @@ function App() {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/katalog" element={<CatalogPage />} />
-          <Route path="/keranjang" element={<CartPage />} />
+          <Route path="/keranjang" element={<CartAccessRoute />} />
           <Route path="/checkout" element={<RoleRoute roles={['pelanggan']}><CheckoutPage /></RoleRoute>} />
           <Route path="/login" element={<AuthPage mode="login" />} />
           <Route path="/register" element={<AuthPage mode="register" />} />
